@@ -14,6 +14,9 @@ import '../models/company_vault.dart';
 import '../services/office_location_service.dart';
 import '../services/company_vault_service.dart';
 import '../services/logging_service.dart';
+import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 import 'add_office_location_screen.dart';
 
 class OfficeDetailsScreen extends StatefulWidget {
@@ -31,6 +34,7 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   final CompanyVaultService _vaultService = CompanyVaultService();
 
   // Field Offices state
+  bool _isAdmin = false;
   final TextEditingController _searchController = TextEditingController();
   List<OfficeLocations> _allLocations = [];
   List<OfficeLocations> _filteredLocations = [];
@@ -54,6 +58,7 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _tabController = TabController(
       length: 4,
       vsync: this,
@@ -605,16 +610,17 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
                         ],
                       ),
                     ),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline, size: 16, color: Colors.red),
-                          SizedBox(width: 8),
-                          Text('Delete Document'),
-                        ],
+                    if (_isAdmin)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                            SizedBox(width: 8),
+                            Text('Delete Document'),
+                          ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ],
@@ -927,11 +933,12 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
                   tooltip: 'Edit Partner',
                   onPressed: () => _showAddEditPartnerDialog(partner),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                  tooltip: 'Delete Partner',
-                  onPressed: () => _confirmDeletePartner(partner),
-                ),
+                if (_isAdmin)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                    tooltip: 'Delete Partner',
+                    onPressed: () => _confirmDeletePartner(partner),
+                  ),
               ],
             ),
           ),
@@ -1437,7 +1444,18 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   // ==========================================
   // DIALOGS: ADD / EDIT COMPANY DOCUMENT
   // ==========================================
-  void _showAddEditDocumentDialog([CompanyDocument? existingDoc]) {
+  Future<void> _showAddEditDocumentDialog([CompanyDocument? existingDoc]) async {
+    if (existingDoc != null && !_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'OfficeDocument',
+        recordId: existingDoc.id,
+        recordTitle: existingDoc.title,
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final titleCtrl = TextEditingController(text: existingDoc?.title);
     String selectedCategory = existingDoc?.category ?? 'Deed';
     final docNumCtrl = TextEditingController(text: existingDoc?.documentNumber);
@@ -1767,7 +1785,20 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
     );
   }
 
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    if (mounted) setState(() => _isAdmin = isAdmin);
+  }
+
   void _confirmDeleteDocument(CompanyDocument doc) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete documents'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1804,7 +1835,18 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   // ==========================================
   // DIALOGS: ADD / EDIT PARTNER & IDS
   // ==========================================
-  void _showAddEditPartnerDialog([PartnerDocument? existingPartner]) {
+  Future<void> _showAddEditPartnerDialog([PartnerDocument? existingPartner]) async {
+    if (existingPartner != null && !_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'OfficePartner',
+        recordId: existingPartner.id,
+        recordTitle: existingPartner.name,
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final nameCtrl = TextEditingController(text: existingPartner?.name);
     final desigCtrl = TextEditingController(text: existingPartner?.designation ?? 'Partner');
     final shareCtrl = TextEditingController(text: existingPartner?.sharePercentage);
@@ -2264,6 +2306,14 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   }
 
   void _confirmDeletePartner(PartnerDocument partner) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete partner records'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2300,8 +2350,19 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   // ==========================================
   // DIALOGS: EDIT COMPANY PROFILE
   // ==========================================
-  void _showEditProfileDialog() {
+  Future<void> _showEditProfileDialog() async {
     final prof = _vaultService.profile;
+    if (!_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'OfficeProfile',
+        recordId: 'company_profile',
+        recordTitle: prof.companyName.isNotEmpty ? prof.companyName : 'Our Office Profile',
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final nameCtrl = TextEditingController(text: prof.companyName);
     final typeCtrl = TextEditingController(text: prof.legalEntityType);
     final regNumCtrl = TextEditingController(text: prof.registrationNumber);
@@ -2599,6 +2660,14 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   }
 
   Future<void> _deleteLocation(OfficeLocations location) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete offices'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -2691,6 +2760,17 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
   }
 
   void _editLocation(OfficeLocations loc) async {
+    if (!_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'OfficeLocation',
+        recordId: loc.id,
+        recordTitle: loc.name ?? 'Office Location',
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final result = await showDialog(
       context: context,
       builder: (context) => Dialog(
@@ -2775,7 +2855,7 @@ class _OfficeDetailsScreenState extends State<OfficeDetailsScreen>
                           ],
                         ),
                       ),
-                      if (!isModal)
+                      if (!isModal && _isAdmin)
                         Container(
                           margin: const EdgeInsets.only(left: 12),
                           decoration: BoxDecoration(

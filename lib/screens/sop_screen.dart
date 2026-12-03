@@ -15,6 +15,8 @@ import 'package:http/http.dart' as http;
 import '../services/backup_aware_api.dart';
 import '../services/logging_service.dart';
 import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 import '../theme.dart';
 
 class SopScreen extends StatefulWidget {
@@ -27,6 +29,8 @@ class SopScreen extends StatefulWidget {
 class _SopScreenState extends State<SopScreen> {
   bool _isLoading = true;
   bool _isAdmin = false;
+  bool _isStrictlyAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   List<ServiceContent> _sops = [];
   List<ServiceContent> _filteredSops = [];
   List<Deals> _deals = [];
@@ -49,7 +53,17 @@ class _SopScreenState extends State<SopScreen> {
     final isManager = await auth.isManager();
     final role = (await auth.getUserRole())?.toLowerCase().trim() ?? '';
     final canManage = isAdmin || isManager || role == 'hr' || role == 'admin' || role == 'manager' || role == 'superadmin';
-    if (mounted) setState(() => _isAdmin = canManage);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('SOP', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = canManage;
+        _isStrictlyAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   List<String> _getPdfUrls(ServiceContent sop) {
@@ -331,6 +345,10 @@ class _SopScreenState extends State<SopScreen> {
   }
 
   Future<void> _removePdfFromSop(ServiceContent sop, String urlToRemove) async {
+    if (!_isStrictlyAdmin) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permission Denied: Only Admin can remove SOP documents'), backgroundColor: Colors.red));
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -432,7 +450,7 @@ class _SopScreenState extends State<SopScreen> {
   }
 
   Future<void> _deleteSop(ServiceContent sop) async {
-    if (!_isAdmin) {
+    if (!_isStrictlyAdmin) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permission Denied: Only Admin can delete SOPs'), backgroundColor: Colors.red));
       return;
     }
@@ -463,11 +481,22 @@ class _SopScreenState extends State<SopScreen> {
     return [jsonString];
   }
 
-  void _showAddEditSopDialog([ServiceContent? sop]) {
-    if (sop != null && !_isAdmin) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permission Denied: Only Admin can edit SOPs'), backgroundColor: Colors.red));
-      return;
+  Future<void> _showAddEditSopDialog([ServiceContent? sop]) async {
+    if (sop != null && !_isStrictlyAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isStrictlyAdmin,
+        module: 'SOP',
+        recordId: sop.id,
+        recordTitle: sop.title ?? 'SOP',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('SOP', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
     }
+    if (!mounted) return;
     final titleController = TextEditingController(text: sop?.title);
     final descController = TextEditingController(text: sop?.description);
     final contentController = TextEditingController(text: sop?.details);
@@ -619,10 +648,12 @@ class _SopScreenState extends State<SopScreen> {
                             dense: true,
                             leading: const Icon(Icons.picture_as_pdf, color: Colors.red),
                             title: Text('Attached Document ${entry.key + 1}', style: const TextStyle(fontSize: 12)),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete, color: Colors.red, size: 18),
-                              onPressed: () => setDialogState(() => uploadedPdfUrls.removeAt(entry.key)),
-                            ),
+                            trailing: _isStrictlyAdmin
+                                ? IconButton(
+                                    icon: const Icon(Icons.delete, color: Colors.red, size: 18),
+                                    onPressed: () => setDialogState(() => uploadedPdfUrls.removeAt(entry.key)),
+                                  )
+                                : null,
                           );
                         }),
                         ...newPdfs.asMap().entries.map((entry) {
@@ -786,7 +817,7 @@ class _SopScreenState extends State<SopScreen> {
   }
 
   void _confirmDelete(ServiceContent sop) {
-    if (!_isAdmin) {
+    if (!_isStrictlyAdmin) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permission Denied: Only Admin can delete SOPs'), backgroundColor: Colors.red));
       return;
     }
@@ -973,18 +1004,39 @@ class _SopScreenState extends State<SopScreen> {
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          if (_isAdmin)
+                                          if (_isStrictlyAdmin) ...[
                                             IconButton(
                                               icon: Icon(Icons.edit_outlined, color: Colors.blue.shade700),
                                               tooltip: 'Edit',
                                               onPressed: () => _showAddEditSopDialog(sop),
                                             ),
-                                          if (_isAdmin)
                                             IconButton(
                                               icon: Icon(Icons.delete_outline_rounded, color: Colors.red.shade600),
                                               tooltip: 'Delete',
                                               onPressed: () => _confirmDelete(sop),
                                             ),
+                                          ] else ...[
+                                            IconButton(
+                                              icon: Icon(
+                                                (_editRequests[sop.id]?.isApproved ?? false)
+                                                    ? Icons.edit_outlined
+                                                    : ((_editRequests[sop.id]?.isPending ?? false)
+                                                        ? Icons.hourglass_top_rounded
+                                                        : Icons.edit_calendar_rounded),
+                                                color: (_editRequests[sop.id]?.isApproved ?? false)
+                                                    ? Colors.green.shade700
+                                                    : ((_editRequests[sop.id]?.isPending ?? false)
+                                                        ? Colors.amber.shade800
+                                                        : Colors.blue.shade700),
+                                              ),
+                                              tooltip: (_editRequests[sop.id]?.isApproved ?? false)
+                                                  ? 'Edit SOP (Approved)'
+                                                  : ((_editRequests[sop.id]?.isPending ?? false)
+                                                      ? 'Edit Request Pending'
+                                                      : 'Request Edit'),
+                                              onPressed: () => _showAddEditSopDialog(sop),
+                                            ),
+                                          ],
                                           const SizedBox(width: 8),
                                           const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.grey),
                                         ],
@@ -1113,7 +1165,7 @@ class _SopScreenState extends State<SopScreen> {
                                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                                               ),
                                                             ),
-                                                            if (_isAdmin) ...[
+                                                            if (_isStrictlyAdmin) ...[
                                                               const SizedBox(width: 6),
                                                               IconButton(
                                                                 icon: Icon(Icons.delete_outline_rounded, color: Colors.red.shade400, size: 20),

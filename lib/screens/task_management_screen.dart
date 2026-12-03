@@ -17,6 +17,8 @@ import 'package:cuc_app/services/backup_aware_api.dart';
 import '../services/meta_service.dart';
 import '../services/supabase_backup_service.dart';
 import '../services/fiscal_year_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class TaskManagementScreen extends StatefulWidget {
   final String? initialStatus;
@@ -35,6 +37,7 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
   
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   bool _canViewAll = false;
   dynamic _currentUserId;
   
@@ -101,8 +104,8 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
     try {
       final role = (await _auth.getUserRole())?.toLowerCase().trim();
       final name = await _auth.getUserName();
-      isAdmin = role == 'admin';
-      canViewAll = role == 'admin' || role == 'manager';
+      isAdmin = AuthService.isAdminRole(role);
+      canViewAll = isAdmin || role == 'manager';
       
       final prefs = await SharedPreferences.getInstance();
       final idInt = prefs.getInt('current_user_id');
@@ -137,6 +140,10 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
       _fetchTasks(),
       _fetchUsers(),
       _fetchClients(),
+      if (!isAdmin)
+        EditRequestService().getModuleRequestsForCurrentUser('Task', forceRefresh: true).then((map) {
+          if (mounted) setState(() => _editRequests = map);
+        }),
     ]);
     
     _subscribeToTasks();
@@ -760,11 +767,22 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
     }
   }
 
-  void _showTaskDialog([Task? task]) {
+  Future<void> _showTaskDialog([Task? task]) async {
     if (task != null && !_isAdmin) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permission Denied: Only Admin can edit tasks')));
-      return;
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Task',
+        recordId: (task.id ?? '').toString(),
+        recordTitle: task.title,
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Task', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
     }
+    if (!mounted) return;
     String selectedTaskType = 'Delivery';
     bool needsReturn = false;
     String cleanTitle = task?.title ?? '';
@@ -1549,7 +1567,7 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
                       ]
                     ],
                   ),
-                  if (!isWide && _isAdmin) ...[
+                  if (!isWide) ...[
                     const Divider(height: 32),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
@@ -1615,8 +1633,29 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
             ),
           ),
         if (_isAdmin) ...[
-          IconButton(onPressed: () => _showTaskDialog(t), icon: const Icon(Icons.edit, color: Colors.grey)),
-          IconButton(onPressed: () => _deleteTask(t.id!), icon: const Icon(Icons.delete, color: Colors.redAccent)),
+          IconButton(onPressed: () => _showTaskDialog(t), icon: const Icon(Icons.edit, color: Colors.grey), tooltip: 'Edit Task'),
+          IconButton(onPressed: () => _deleteTask(t.id!), icon: const Icon(Icons.delete, color: Colors.redAccent), tooltip: 'Delete Task'),
+        ] else ...[
+          IconButton(
+            onPressed: () => _showTaskDialog(t),
+            icon: Icon(
+              (_editRequests[(t.id ?? '').toString()]?.isApproved ?? false)
+                  ? Icons.edit
+                  : ((_editRequests[(t.id ?? '').toString()]?.isPending ?? false)
+                      ? Icons.hourglass_top_rounded
+                      : Icons.edit_calendar_rounded),
+              color: (_editRequests[(t.id ?? '').toString()]?.isApproved ?? false)
+                  ? Colors.green
+                  : ((_editRequests[(t.id ?? '').toString()]?.isPending ?? false)
+                      ? Colors.amber.shade800
+                      : Colors.blue),
+            ),
+            tooltip: (_editRequests[(t.id ?? '').toString()]?.isApproved ?? false)
+                ? 'Edit Task (Approved)'
+                : ((_editRequests[(t.id ?? '').toString()]?.isPending ?? false)
+                    ? 'Edit Request Pending'
+                    : 'Request Edit'),
+          ),
         ],
       ],
     );

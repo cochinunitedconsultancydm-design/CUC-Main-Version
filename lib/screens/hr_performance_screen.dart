@@ -12,6 +12,9 @@ import '../theme.dart';
 import '../services/logging_service.dart';
 import '../services/security_service.dart';
 import '../services/supabase_backup_service.dart';
+import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
 import 'metric_details_screen.dart';
 import '../widgets/compact_date_range_picker.dart';
@@ -27,6 +30,8 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
   // Tab 1: Staff Directory State
   List<Map<String, dynamic>> _staff = [];
   bool _isLoadingDirectory = true;
+  bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
 
   // Tab 2: Time Tracker State
   String _timeTrackerPeriod = 'Today';
@@ -47,6 +52,7 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _fetchStaff();
     _fetchAttendance();
     _loadUserMappings();
@@ -62,6 +68,20 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
   String _formatCurrency(double val) {
     final format = NumberFormat.currency(locale: 'en_IN', symbol: '₹ ', decimalDigits: 0);
     return format.format(val);
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('Staff', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _loadUserMappings() async {
@@ -565,7 +585,22 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
     );
   }
 
-  void _showForm([Map<String, dynamic>? user]) {
+  Future<void> _showForm([Map<String, dynamic>? user]) async {
+    if (user != null && !_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Staff',
+        recordId: (user['id'] ?? '').toString(),
+        recordTitle: user['name']?.toString() ?? user['username']?.toString() ?? 'Staff Member',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Staff', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final name = TextEditingController(text: user?['name']);
     final username = TextEditingController(text: user?['username']);
     final email = TextEditingController(text: user?['email']);
@@ -1134,6 +1169,10 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
   }
 
   Future<void> _delete(dynamic id) async {
+    if (!_isAdmin) {
+      _msg('Permission Denied: Only Admin can delete staff members', false);
+      return;
+    }
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: const Text('Confirm Delete'),
       content: const Text('Remove this staff member?'),
@@ -1308,9 +1347,32 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
                           children: [
                             _actionBtn(Icons.lock_reset_rounded, Colors.orange, 'Reset Password', () => _resetPassword(s)),
                             const SizedBox(width: 8),
-                            _actionBtn(Icons.edit_rounded, Colors.blueGrey, 'Edit', () => _showForm(s)),
-                            const SizedBox(width: 8),
-                            _actionBtn(Icons.delete_outline_rounded, Colors.redAccent, 'Delete', () => _delete(s['id'])),
+                            _actionBtn(
+                              _isAdmin || (_editRequests[(s['id'] ?? '').toString()]?.isApproved ?? false)
+                                  ? Icons.edit_rounded
+                                  : ((_editRequests[(s['id'] ?? '').toString()]?.isPending ?? false)
+                                      ? Icons.hourglass_top_rounded
+                                      : Icons.edit_calendar_rounded),
+                              _isAdmin
+                                  ? Colors.blueGrey
+                                  : ((_editRequests[(s['id'] ?? '').toString()]?.isApproved ?? false)
+                                      ? Colors.green
+                                      : ((_editRequests[(s['id'] ?? '').toString()]?.isPending ?? false)
+                                          ? Colors.amber.shade800
+                                          : Colors.blue)),
+                              _isAdmin
+                                  ? 'Edit'
+                                  : ((_editRequests[(s['id'] ?? '').toString()]?.isApproved ?? false)
+                                      ? 'Edit (Approved)'
+                                      : ((_editRequests[(s['id'] ?? '').toString()]?.isPending ?? false)
+                                          ? 'Edit Pending'
+                                          : 'Request Edit')),
+                              () => _showForm(s),
+                            ),
+                            if (_isAdmin) ...[
+                              const SizedBox(width: 8),
+                              _actionBtn(Icons.delete_outline_rounded, Colors.redAccent, 'Delete', () => _delete(s['id'])),
+                            ],
                           ],
                         ),
                       ],

@@ -13,6 +13,8 @@ import '../services/logging_service.dart';
 import '../services/auth_service.dart';
 import '../screens/client_files_dialog.dart';
 import '../models/client.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class LicenseManagementScreen extends StatefulWidget {
   final String? initialFilter;
@@ -27,6 +29,7 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
   List<ClientLicense> _licenses = [];
   List<Map<String, dynamic>> _licenseTypes = [];
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   
   static const Map<int, String> _fallbackLicenseTypes = {
     2: 'Rent',
@@ -228,6 +231,37 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
                   onPressed: () => _showLicenseForm(l),
                   icon: const Icon(Icons.edit_outlined, size: 18),
                   label: const Text('Edit'),
+                )
+              else
+                TextButton.icon(
+                  onPressed: () => _showLicenseForm(l),
+                  icon: Icon(
+                    (_editRequests[(l.id ?? '').toString()]?.isApproved ?? false)
+                        ? Icons.edit_outlined
+                        : ((_editRequests[(l.id ?? '').toString()]?.isPending ?? false)
+                            ? Icons.hourglass_top_rounded
+                            : Icons.edit_calendar_rounded),
+                    size: 18,
+                    color: (_editRequests[(l.id ?? '').toString()]?.isApproved ?? false)
+                        ? Colors.green.shade700
+                        : ((_editRequests[(l.id ?? '').toString()]?.isPending ?? false)
+                            ? Colors.amber.shade800
+                            : Colors.blue),
+                  ),
+                  label: Text(
+                    (_editRequests[(l.id ?? '').toString()]?.isApproved ?? false)
+                        ? 'Edit (Approved)'
+                        : ((_editRequests[(l.id ?? '').toString()]?.isPending ?? false)
+                            ? 'Edit Pending'
+                            : 'Request Edit'),
+                    style: TextStyle(
+                      color: (_editRequests[(l.id ?? '').toString()]?.isApproved ?? false)
+                          ? Colors.green.shade700
+                          : ((_editRequests[(l.id ?? '').toString()]?.isPending ?? false)
+                              ? Colors.amber.shade800
+                              : Colors.blue),
+                    ),
+                  ),
                 ),
               if (_isAdmin)
                 TextButton.icon(
@@ -252,7 +286,16 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('License', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchInitialData() async {
@@ -728,7 +771,22 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
     );
   }
 
-  void _showLicenseForm([ClientLicense? license]) {
+  Future<void> _showLicenseForm([ClientLicense? license]) async {
+    if (license != null && !_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'License',
+        recordId: (license.id ?? '').toString(),
+        recordTitle: license.manualClientName ?? license.clientName ?? license.fileNo ?? 'Licence #${license.id}',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('License', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final clientNameController = TextEditingController(text: license?.clientName ?? license?.manualClientName);
     final fileNoController = TextEditingController(text: license?.fileNo);
     final notesController = TextEditingController(text: license?.notes);

@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'dart:async';
 
 import 'create_file_acknowledgement_screen.dart';
+import '../services/auth_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class FileAcknowledgementScreen extends StatefulWidget {
   final String currentUserRole;
@@ -110,7 +112,19 @@ class _FileAcknowledgementScreenState extends State<FileAcknowledgementScreen> {
     super.dispose();
   }
 
-  void _navigateToCreateScreen({InwardPost? postToEdit}) {
+  Future<void> _navigateToCreateScreen({InwardPost? postToEdit}) async {
+    final isAdmin = AuthService.isAdminRole(widget.currentUserRole);
+    if (postToEdit != null && !isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: isAdmin,
+        module: 'FileAcknowledgement',
+        recordId: postToEdit.id,
+        recordTitle: postToEdit.senderName.isNotEmpty ? '${postToEdit.senderName} → ${postToEdit.recipientName}' : 'File Acknowledgement',
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => CreateFileAcknowledgementScreen(

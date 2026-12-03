@@ -42,6 +42,8 @@ import 'client_files_screen.dart';
 import 'inward_post_screen.dart';
 import '../services/checklist_service.dart';
 import 'office_details_screen.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 import 'travel_log_screen.dart';
 import '../widgets/upcoming_reminders_widget.dart';
@@ -1830,13 +1832,54 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                     Navigator.pop(context);
                     _duplicateBilling(Billing.fromMap(billingMap));
                   }),
-                  _actionTile(Icons.edit_note_rounded, 'Edit Invoice', 'Modify billing details', Colors.blue, onTap: () {
+                  _actionTile(Icons.edit_note_rounded, 'Edit Invoice', 'Modify billing details (Admin approval required)', Colors.blue, onTap: () async {
+                    final parentCtx = this.context;
                     Navigator.pop(context);
-                    Navigator.push(context, MaterialPageRoute(builder: (c) => InvoiceCreatorPage(
-                      billing: Billing.fromMap(billingMap),
+                    final bill = Billing.fromMap(billingMap);
+                    bool canEdit = _isAdmin;
+                    if (!canEdit) {
+                      final editReq = bill.data?['edit_request'];
+                      final userName = (await AuthService().getUserName() ?? '').toLowerCase().trim();
+                      final reqBy = (editReq?['requested_by'] ?? '').toString().toLowerCase().trim();
+                      canEdit = editReq != null &&
+                          editReq['status'] == 'APPROVED' &&
+                          reqBy.isNotEmpty &&
+                          (reqBy == userName || userName.contains(reqBy) || reqBy.contains(userName));
+                    }
+                    if (!canEdit) {
+                      final existingMap = bill.data?['edit_request'];
+                      if (!parentCtx.mounted) return;
+                      await showRequestEditPermissionDialog(
+                        parentCtx,
+                        module: 'Billing',
+                        recordId: bill.id ?? '',
+                        recordTitle: '${bill.invoiceNo ?? "Bill"} • ${bill.clientName ?? ""}',
+                        existingRequest: existingMap is Map
+                            ? EditRequestItem(
+                                id: 'BILLING:${bill.id}',
+                                module: 'Billing',
+                                recordId: bill.id ?? '',
+                                recordTitle: '${bill.invoiceNo ?? "Bill"} • ${bill.clientName ?? ""}',
+                                requestedBy: existingMap['requested_by']?.toString() ?? '',
+                                requestedByName: existingMap['requested_by_name']?.toString() ?? '',
+                                requestedAt: existingMap['requested_at']?.toString() ?? '',
+                                reasonCategory: existingMap['reason_category']?.toString() ?? '',
+                                reasonDetails: existingMap['reason_details']?.toString() ?? '',
+                                status: existingMap['status']?.toString() ?? 'PENDING',
+                                reviewRemarks: existingMap['review_remarks']?.toString(),
+                                billing: bill,
+                              )
+                            : null,
+                      );
+                      _fetchAdminStats();
+                      return;
+                    }
+                    if (!parentCtx.mounted) return;
+                    Navigator.push(parentCtx, MaterialPageRoute(builder: (c) => InvoiceCreatorPage(
+                      billing: bill,
                       onSaved: (id) {
                         _fetchAdminStats();
-                        Navigator.pop(context);
+                        Navigator.pop(c);
                       },
                     )));
                   }),

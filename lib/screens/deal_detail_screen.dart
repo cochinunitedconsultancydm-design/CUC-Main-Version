@@ -27,6 +27,7 @@ import 'client_files_screen.dart';
 import '../services/meta_service.dart';
 import '../services/fiscal_year_service.dart';
 import '../services/billing_service.dart';
+import '../services/auth_service.dart';
 
 class DealDetailScreen extends StatefulWidget {
   final Deal? deal;
@@ -207,13 +208,19 @@ class _DealDetailScreenState extends State<DealDetailScreen>
 
   int? _currentUserId;
   String? _currentUserName;
+  String? _currentUserRole;
+  bool _isAdmin = false;
 
   Future<void> _loadCurrentUser() async {
     final prefs = await SharedPreferences.getInstance();
+    final role = await AuthService().getUserRole();
+    final isAdmin = await AuthService().isAdmin();
     if (mounted) {
       setState(() {
         _currentUserId = prefs.getInt('current_user_id');
         _currentUserName = prefs.getString('user_name');
+        _currentUserRole = role;
+        _isAdmin = isAdmin;
       });
     }
   }
@@ -622,7 +629,7 @@ final dLink = "";
         _buildConnectedDocsSection(),
         const SizedBox(height: 20),
         if (!hasVerifier) ...[
-          if (_currentUserId == _responsibleId || _assignees.any((a) => a.userId == _currentUserId)) ...[
+          if (_isAdmin || _currentUserId == _responsibleId || _assignees.any((a) => a.userId == _currentUserId)) ...[
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -725,7 +732,7 @@ final dLink = "";
             ),
           ],
         ] else if (isDraft) ...[
-          if (_currentUserId == parsedVer.verifierId) ...[
+          if (_isAdmin || _currentUserId == parsedVer.verifierId) ...[
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -747,7 +754,7 @@ final dLink = "";
                 ),
               ),
             ),
-          ] else if (_currentUserId == _responsibleId || _assignees.any((a) => a.userId == _currentUserId)) ...[
+          ] else if (_isAdmin || _currentUserId == _responsibleId || _assignees.any((a) => a.userId == _currentUserId)) ...[
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -2178,7 +2185,7 @@ final dLink = "";
                             context,
                             MaterialPageRoute(
                               builder: (_) => FileAcknowledgementScreen(
-                                currentUserRole: 'Staff',
+                                currentUserRole: _currentUserRole ?? 'Staff',
                                 currentUserName: _currentUserName ?? 'Staff',
                                 initialAction: 'Received',
                                 initialDeal: widget.deal,
@@ -2971,7 +2978,7 @@ final dLink = "";
                                         });
                                       },
                                     ),
-                                    if (_isDraftCreated && (_currentUserId == _responsibleId || _assignees.any((a) => a.userId == _currentUserId))) ...[
+                                    if (_isDraftCreated && (_isAdmin || _currentUserId == _responsibleId || _assignees.any((a) => a.userId == _currentUserId))) ...[
                                       const SizedBox(height: 24),
                                       const Text(
                                         'Assign a Peer Verifier',
@@ -5131,12 +5138,14 @@ final dLink = "";
               _buildStaffChip(
                 _responsibleName!,
                 isLead: true,
-                onDeleted: () {
-                  setState(() {
-                    _responsibleId = null;
-                    _responsibleName = null;
-                  });
-                },
+                onDeleted: _isAdmin
+                    ? () {
+                        setState(() {
+                          _responsibleId = null;
+                          _responsibleName = null;
+                        });
+                      }
+                    : null,
               ),
             // Collaborators
             ..._assignees
@@ -5144,7 +5153,7 @@ final dLink = "";
                 .map(
                   (a) => _buildStaffChip(
                     a.userName ?? 'User',
-                    onDeleted: () => _removeParticipant(a.userId),
+                    onDeleted: _isAdmin ? () => _removeParticipant(a.userId) : null,
                   ),
                 ),
             // Add Button

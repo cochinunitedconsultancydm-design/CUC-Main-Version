@@ -42,7 +42,17 @@ import '../widgets/startup_task_popup.dart';
 import '../services/auto_backup_service.dart';
 import 'formats_screen.dart';
 import 'attendance_screen.dart';
+import 'client_management_screen.dart';
+import 'work_management_screen.dart';
+import 'task_management_screen.dart';
+import 'license_dashboard_screen.dart';
+import 'dsc_management_screen.dart';
+import 'hr_performance_screen.dart';
+import 'staff_chat_list_screen.dart';
+import 'uploaded_files_screen.dart';
 import 'crm_screen.dart';
+import 'edit_requests_screen.dart';
+import '../services/edit_request_service.dart';
 import 'inward_post_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
@@ -85,6 +95,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     
     NotificationService().checkAndSendFrequentReminders();
     _checkTodayChecklists();
+    EditRequestService().getAllRequests(forceRefresh: true);
 
     // Silent auto-backup (runs once per 24 hours)
     AutoBackupService().runIfNeeded();
@@ -536,15 +547,28 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             child: Column(
               children: [
                 _sidebarItem(0, Icons.dashboard_outlined, 'Command Overview', isWide),
+                ValueListenableBuilder<int>(
+                  valueListenable: EditRequestService().pendingCount,
+                  builder: (_, count, __) => _sidebarItem(34, Icons.edit_notifications_rounded, 'Edit Requests', isWide, badgeCount: count),
+                ),
                 _sidebarItem(12, Icons.playlist_add_check_rounded, 'Today\'s Checklist', isWide),
                 _sidebarItem(17, Icons.calendar_month_rounded, 'Reminder Calendar', isWide),
                 _sidebarItem(11, Icons.account_balance_wallet_rounded, 'Accounting & Pay', isWide),
                 _sidebarItem(28, Icons.receipt_long_rounded, 'Billing / Invoices', isWide),
                 _sidebarItem(1, Icons.security_rounded, 'Security & Audit', isWide),
+                _sidebarItem(32, Icons.people_alt_rounded, 'Client Data', isWide),
+                _sidebarItem(6, Icons.work_rounded, 'Work Management', isWide),
+                _sidebarItem(13, Icons.rate_review_rounded, 'Verification', isWide),
+                _sidebarItem(10, Icons.task_alt_rounded, 'Deliveries and Pickup', isWide),
                 _sidebarItem(24, Icons.folder_shared_rounded, 'Work File', isWide),
                 _sidebarItem(31, Icons.hub_rounded, 'CRM Leads', isWide),
                 _sidebarItem(25, Icons.contacts_rounded, 'Contact Book', isWide),
                 _sidebarItem(2, Icons.people_outline_rounded, 'Staff Management', isWide),
+                _sidebarItem(15, Icons.analytics_rounded, 'Staff Performance', isWide),
+                _sidebarItem(16, Icons.chat_bubble_outline_rounded, 'Staff Chat', isWide),
+                _sidebarItem(9, Icons.verified_user_rounded, 'Licences', isWide),
+                _sidebarItem(14, Icons.vpn_key_rounded, 'Digital Signature', isWide),
+                _sidebarItem(33, Icons.table_view_rounded, 'Upload Table', isWide),
 
                 _sidebarItem(8, Icons.directions_car_filled_outlined, 'Travel Logs', isWide),
                 _sidebarItem(3, Icons.layers_outlined, 'Service Checklist', isWide),
@@ -571,7 +595,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _sidebarItem(int index, IconData icon, String label, bool isWide) {
+  Widget _sidebarItem(int index, IconData icon, String label, bool isWide, {int badgeCount = 0}) {
     final isSelected = _selectedIndex == index;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -602,13 +626,27 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             children: [
               Icon(icon, size: 20, color: isSelected ? AppTheme.primaryColor : AppTheme.mutedTextColor),
               const SizedBox(width: 12),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? AppTheme.primaryColor : AppTheme.mutedTextColor,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected ? AppTheme.primaryColor : AppTheme.mutedTextColor,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
               ),
+              if (badgeCount > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade700,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    badgeCount > 99 ? '99+' : '$badgeCount',
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
+                ),
             ],
           ),
         ),
@@ -679,9 +717,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       case 3: return const ServiceManagementScreen();
       case 4: return _buildBackupView();
       case 5: return _buildHealthView(isWide, isMobile);
-
+      case 6: return const WorkManagementScreen();
       case 8: return const TravelLogScreen();
+      case 9: return LicenseDashboardScreen(onBack: () => setState(() => _selectedIndex = 0));
+      case 10: return const TaskManagementScreen();
       case 12: return const ChecklistScreen();
+      case 13: return const WorkManagementScreen(showOnlyVerification: true);
+      case 14: return const DscManagementScreen();
+      case 15: return const HrPerformanceScreen();
+      case 16: return const StaffChatListScreen();
       case 17: return const ReminderCalendarScreen();
       case 18: return const InwardPostScreen(currentUserRole: 'admin', currentUserName: 'Admin');
       case 11: return CompanyBillManagementScreen();
@@ -698,6 +742,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       case 29: return const FormatsScreen();
       case 30: return const AttendanceScreen();
       case 31: return CrmScreen(onBack: () => setState(() => _selectedIndex = 0));
+      case 32: return const ClientManagementScreen();
+      case 33: return const UploadedFilesScreen();
+      case 34: return const EditRequestsScreen();
       default: return _buildPlaceholderView('Coming Soon');
     }
   }

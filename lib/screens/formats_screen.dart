@@ -9,6 +9,8 @@ import '../theme.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import '../services/supabase_backup_service.dart';
+import '../services/auth_service.dart';
+import '../widgets/edit_request_dialog.dart';
 import 'package:file_selector/file_selector.dart' as file_selector;
 
 class FormatsScreen extends StatefulWidget {
@@ -20,6 +22,7 @@ class FormatsScreen extends StatefulWidget {
 
 class _FormatsScreenState extends State<FormatsScreen> {
   bool _isLoading = true;
+  bool _isAdmin = false;
   bool _isUploading = false;
   double _uploadProgress = 0.0;
   String _uploadStatus = '';
@@ -30,7 +33,13 @@ class _FormatsScreenState extends State<FormatsScreen> {
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _fetchFormats();
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    if (mounted) setState(() => _isAdmin = isAdmin);
   }
 
   Future<void> _fetchFormats() async {
@@ -292,6 +301,14 @@ class _FormatsScreenState extends State<FormatsScreen> {
   }
 
   Future<void> _deleteFormat(StorageItem item) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete formats'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -326,6 +343,14 @@ class _FormatsScreenState extends State<FormatsScreen> {
   }
 
   Future<void> _deleteFolder(String folderName) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete folders'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -378,6 +403,17 @@ class _FormatsScreenState extends State<FormatsScreen> {
 
   Future<void> _renameFormat(StorageItem item) async {
     final oldFileName = item.path.split('/').last;
+    if (!_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Format',
+        recordId: item.path,
+        recordTitle: oldFileName,
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final controller = TextEditingController(text: oldFileName);
     
     final confirm = await showDialog<bool>(
@@ -616,11 +652,13 @@ class _FormatsScreenState extends State<FormatsScreen> {
                                       setState(() => _currentPath.add(folderName));
                                       _fetchFormats();
                                     },
-                                    trailing: IconButton(
-                                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-                                      tooltip: 'Delete Folder',
-                                      onPressed: () => _deleteFolder(folderName),
-                                    ),
+                                    trailing: _isAdmin
+                                        ? IconButton(
+                                            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                                            tooltip: 'Delete Folder',
+                                            onPressed: () => _deleteFolder(folderName),
+                                          )
+                                        : null,
                                   ),
                                 );
                               } else {
@@ -671,11 +709,12 @@ class _FormatsScreenState extends State<FormatsScreen> {
                                           tooltip: 'Rename',
                                           onPressed: () => _renameFormat(item),
                                         ),
-                                        IconButton(
-                                          icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-                                          tooltip: 'Delete',
-                                          onPressed: () => _deleteFormat(item),
-                                        ),
+                                        if (_isAdmin)
+                                          IconButton(
+                                            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                                            tooltip: 'Delete',
+                                            onPressed: () => _deleteFormat(item),
+                                          ),
                                       ],
                                     ),
                                   ),

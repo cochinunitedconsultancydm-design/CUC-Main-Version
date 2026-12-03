@@ -17,6 +17,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/admin_dashboard_screen.dart';
 import 'screens/manager_dashboard_screen.dart';
 import 'screens/delivery_dashboard_screen.dart';
+import 'screens/hr_dashboard_screen.dart';
 import 'screens/client_portal/client_portal_dashboard_screen.dart';
 import 'services/time_tracking_service.dart';
 import 'services/meta_service.dart';
@@ -211,10 +212,11 @@ class AuthWrapper extends StatelessWidget {
                 );
               }
               
-              final role = roleSnapshot.data;
-              if (role == 'admin') return const AdminDashboardScreen();
+              final role = roleSnapshot.data?.toLowerCase().trim();
+              if (AuthService.isAdminRole(role)) return const AdminDashboardScreen();
               if (role == 'manager') return const ManagerDashboardScreen();
               if (role == 'delivery') return const DeliveryDashboardScreen();
+              if (role == 'hr') return const HRDashboardScreen();
               if (role == 'client') return const ClientPortalDashboardScreen();
               // Default to DashboardScreen for accountant and others
               return const DashboardScreen();

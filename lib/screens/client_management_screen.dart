@@ -25,6 +25,8 @@ import 'deal_detail_screen.dart';
 import '../services/auth_service.dart';
 import '../services/supabase_backup_service.dart';
 import '../services/fiscal_year_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class ClientManagementScreen extends StatefulWidget {
   const ClientManagementScreen({super.key});
@@ -42,6 +44,7 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
   List<amplify_models.Clients> _rawClients = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   String _searchTerm = '';
   String _currentSort = 'Name (A-Z)';
 
@@ -126,6 +129,9 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
     setState(() => _isLoading = true);
     
     _isAdmin = await _auth.isAdmin();
+    if (!_isAdmin) {
+      _editRequests = await EditRequestService().getModuleRequestsForCurrentUser('Client', forceRefresh: true);
+    }
     
     try {
       final req = ModelQueries.list(amplify_models.Clients.classType, limit: 10000);
@@ -222,6 +228,10 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
   }
 
   void _showMergeDialog(Client client) {
+    if (!_isAdmin) {
+      _showError('Permission Denied: Only Admin can merge or delete duplicate clients');
+      return;
+    }
     showDialog(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.4),
@@ -236,6 +246,10 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
   }
 
   void _showGlobalMergeDialog() {
+    if (!_isAdmin) {
+      _showError('Permission Denied: Only Admin can merge or delete duplicate clients');
+      return;
+    }
     showDialog(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.4),
@@ -1248,7 +1262,7 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
                       onPressed: () => Navigator.pop(dialogCtx),
                       child: const Text('Close'),
                     ),
-                    if (_isAdmin) ...[
+                    if (_isAdmin || (_editRequests[c.id?.toString() ?? '']?.isApproved ?? false)) ...[
                       const SizedBox(width: 12),
                       ElevatedButton.icon(
                         onPressed: () {
@@ -1256,10 +1270,34 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
                           _showClientForm(c);
                         },
                         icon: const Icon(Icons.edit_rounded, size: 16),
-                        label: const Text('Edit Details'),
+                        label: Text(_isAdmin ? 'Edit Details' : 'Edit (Approved)'),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primaryColor,
+                          backgroundColor: _isAdmin ? AppTheme.primaryColor : Colors.green.shade600,
                           foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ] else ...[
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(dialogCtx);
+                          _showClientForm(c);
+                        },
+                        icon: Icon(
+                          (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                              ? Icons.hourglass_top_rounded
+                              : Icons.edit_calendar_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                              ? 'Edit Pending'
+                              : 'Request Edit',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                              ? Colors.amber.shade800
+                              : Colors.blue.shade700,
                         ),
                       ),
                     ],
@@ -1352,11 +1390,22 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
     );
   }
 
-  void _showClientForm([Client? client]) {
+  Future<void> _showClientForm([Client? client]) async {
     if (client != null && !_isAdmin) {
-      _showError('Permission Denied: Only Admin can edit client profiles');
-      return;
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Client',
+        recordId: client.id.toString(),
+        recordTitle: client.name,
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Client', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
     }
+    if (!mounted) return;
     final nameController = TextEditingController(text: client?.name);
     final emailController = TextEditingController(text: client?.email);
     List<TextEditingController> phoneControllers = (client?.phone ?? '').split(',').map((p) => TextEditingController(text: p.trim())).toList();
@@ -2556,19 +2605,21 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
                       _headerAction(Icons.refresh_rounded, 'Refresh', AppTheme.primaryColor, _fetchClients),
                       const SizedBox(width: 12),
                       _headerAction(Icons.download_rounded, 'Export to Excel', Colors.green, _exportToExcel),
-                      const SizedBox(width: 16),
-                      ElevatedButton.icon(
-                        onPressed: () => _showGlobalMergeDialog(),
-                        icon: const Icon(Icons.auto_fix_high),
-                        label: const Text('Merge All'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.purple,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                          elevation: 0,
+                      if (_isAdmin) ...[
+                        const SizedBox(width: 16),
+                        ElevatedButton.icon(
+                          onPressed: () => _showGlobalMergeDialog(),
+                          icon: const Icon(Icons.auto_fix_high),
+                          label: const Text('Merge All'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.purple,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+                            elevation: 0,
+                          ),
                         ),
-                      ),
+                      ],
                       const SizedBox(width: 12),
                       ElevatedButton.icon(
                         onPressed: () => _showClientForm(),
@@ -2981,24 +3032,51 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => _showMergeDialog(c),
-                  icon: const Icon(Icons.merge_type, size: 16),
-                  label: const Text('Merge'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.purple,
-                    side: BorderSide(color: Colors.purple.shade200),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
                 if (_isAdmin)
+                  OutlinedButton.icon(
+                    onPressed: () => _showMergeDialog(c),
+                    icon: const Icon(Icons.merge_type, size: 16),
+                    label: const Text('Merge'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.purple,
+                      side: BorderSide(color: Colors.purple.shade200),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                if (_isAdmin || (_editRequests[c.id?.toString() ?? '']?.isApproved ?? false))
                   OutlinedButton.icon(
                     onPressed: () => _showClientForm(c),
                     icon: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('Edit Profile'),
+                    label: Text(_isAdmin ? 'Edit Profile' : 'Edit (Approved)'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.primaryColor,
-                      side: const BorderSide(color: AppTheme.primaryColor),
+                      foregroundColor: _isAdmin ? AppTheme.primaryColor : Colors.green.shade700,
+                      side: BorderSide(color: _isAdmin ? AppTheme.primaryColor : Colors.green.shade400),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: () => _showClientForm(c),
+                    icon: Icon(
+                      (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                          ? Icons.hourglass_top_rounded
+                          : Icons.edit_calendar_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                          ? 'Edit Pending'
+                          : 'Request Edit',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                          ? Colors.amber.shade800
+                          : Colors.blue.shade700,
+                      side: BorderSide(
+                        color: (_editRequests[c.id?.toString() ?? '']?.isPending ?? false)
+                            ? Colors.amber.shade400
+                            : Colors.blue.shade300,
+                      ),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),

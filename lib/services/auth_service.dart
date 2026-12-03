@@ -554,14 +554,23 @@ class AuthService {
     return prefs.getString(_roleKey);
   }
 
+  static bool isAdminRole(String? role) {
+    final r = (role ?? '').toLowerCase().trim();
+    return r == 'admin' ||
+        r == 'superadmin' ||
+        r == 'it superadmin' ||
+        r == 'master admin' ||
+        r == 'administrator';
+  }
+
   Future<bool> isManager() async {
     final role = (await getUserRole())?.toLowerCase().trim();
-    return role == 'manager' || role == 'admin' || role == 'superadmin';
+    return role == 'manager' || isAdminRole(role);
   }
 
   Future<bool> isAdmin() async {
     final role = await getUserRole();
-    return role?.toLowerCase().trim() == 'admin';
+    return isAdminRole(role);
   }
 
   Future<int?> getUserId() async {

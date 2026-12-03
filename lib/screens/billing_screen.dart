@@ -28,6 +28,7 @@ import '../services/razorpay_service.dart';
 import '../services/supabase_backup_service.dart';
 import '../services/meta_service.dart';
 import '../services/receipt_service.dart';
+import '../services/notification_service.dart';
 class BillingScreen extends StatefulWidget {
   final String? initialStatusFilter;
   final String? initialTypeFilter;
@@ -1861,6 +1862,11 @@ class _BillingScreenState extends State<BillingScreen> {
                             targetType: 'Invoice',
                             targetId: b.invoiceNo ?? '',
                             details: 'Staff $_currentUserName requested edit. Reason: $selectedCategory - $details',
+                          );
+                          await NotificationService().notifyAdmins(
+                            title: 'Edit Request: Billing',
+                            message: '$_currentUserName requested edit access for ${b.invoiceNo ?? "Bill"} ($selectedCategory).',
+                            type: 'info',
                           );
                           if (mounted) Navigator.pop(context);
                           _fetchBillings(refresh: true);

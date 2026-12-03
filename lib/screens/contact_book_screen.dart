@@ -7,6 +7,8 @@ import '../widgets/premium_app_bar.dart';
 import '../services/supabase_backup_service.dart';
 import '../services/logging_service.dart';
 import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 class ContactBookScreen extends StatefulWidget {
   const ContactBookScreen({super.key});
 
@@ -18,13 +20,29 @@ class _ContactBookScreenState extends State<ContactBookScreen> {
   List<dynamic> _contacts = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   String _searchQuery = '';
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _fetchContacts();
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('Contact', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchContacts() async {
@@ -174,13 +192,22 @@ class _ContactBookScreenState extends State<ContactBookScreen> {
     }
   }
 
-  void _showContactDialog([dynamic contact]) {
+  Future<void> _showContactDialog([dynamic contact]) async {
     if (contact != null && !_isAdmin) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Permission Denied: Only Admin can edit contacts'), backgroundColor: Colors.red),
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Contact',
+        recordId: (contact['id'] ?? '').toString(),
+        recordTitle: contact['name']?.toString() ?? 'Contact',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Contact', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
       );
-      return;
+      if (!allowed) return;
     }
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (_) => _ContactDialog(
@@ -350,7 +377,29 @@ class _ContactBookScreenState extends State<ContactBookScreen> {
                     if (val == 'edit') _showContactDialog(contact);
                     if (val == 'delete') _deleteContact(contact);
                   },
-                ),
+                )
+                else
+                  IconButton(
+                    icon: Icon(
+                      (_editRequests[(contact['id'] ?? '').toString()]?.isApproved ?? false)
+                          ? Icons.edit_outlined
+                          : ((_editRequests[(contact['id'] ?? '').toString()]?.isPending ?? false)
+                              ? Icons.hourglass_top_rounded
+                              : Icons.edit_calendar_rounded),
+                      size: 20,
+                      color: (_editRequests[(contact['id'] ?? '').toString()]?.isApproved ?? false)
+                          ? Colors.green
+                          : ((_editRequests[(contact['id'] ?? '').toString()]?.isPending ?? false)
+                              ? Colors.amber.shade800
+                              : Colors.blue),
+                    ),
+                    tooltip: (_editRequests[(contact['id'] ?? '').toString()]?.isApproved ?? false)
+                        ? 'Edit Contact (Approved)'
+                        : ((_editRequests[(contact['id'] ?? '').toString()]?.isPending ?? false)
+                            ? 'Edit Request Pending'
+                            : 'Request Edit'),
+                    onPressed: () => _showContactDialog(contact),
+                  ),
               ],
             ),
             const Spacer(),

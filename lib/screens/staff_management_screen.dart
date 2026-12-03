@@ -16,6 +16,8 @@ import '../services/auth_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/test_whatsapp_dialog.dart';
 import '../widgets/compact_date_range_picker.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class StaffManagementScreen extends StatefulWidget {
   const StaffManagementScreen({super.key});
@@ -29,6 +31,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
   List<Map<String, dynamic>> _staff = [];
   bool _isLoadingDirectory = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
 
   // Tab 2: Time Tracker State
   String _timeTrackerPeriod = 'Today';
@@ -53,7 +56,16 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('Staff', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _loadUserMappings() async {
@@ -515,11 +527,26 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     );
   }
 
-  void _showForm([Map<String, dynamic>? user]) {
-    if (!_isAdmin) {
-      _msg('Permission Denied: Only Admin can add or edit staff members', false);
+  Future<void> _showForm([Map<String, dynamic>? user]) async {
+    if (user == null && !_isAdmin) {
+      _msg('Permission Denied: Only Admin can add staff members', false);
       return;
     }
+    if (user != null && !_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Staff',
+        recordId: (user['id'] ?? '').toString(),
+        recordTitle: user['name']?.toString() ?? user['username']?.toString() ?? 'Staff Member',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Staff', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final name = TextEditingController(text: user?['name']);
     final username = TextEditingController(text: user?['username']);
     final email = TextEditingController(text: user?['email']);
@@ -1420,6 +1447,25 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                               const SizedBox(width: 8),
                               _actionBtn(Icons.delete_outline_rounded, Colors.redAccent, 'Delete', () => _delete(s['id'])),
                             ],
+                          )
+                        else
+                          _actionBtn(
+                            (_editRequests[(s['id'] ?? '').toString()]?.isApproved ?? false)
+                                ? Icons.edit_rounded
+                                : ((_editRequests[(s['id'] ?? '').toString()]?.isPending ?? false)
+                                    ? Icons.hourglass_top_rounded
+                                    : Icons.edit_calendar_rounded),
+                            (_editRequests[(s['id'] ?? '').toString()]?.isApproved ?? false)
+                                ? Colors.green
+                                : ((_editRequests[(s['id'] ?? '').toString()]?.isPending ?? false)
+                                    ? Colors.amber.shade800
+                                    : Colors.blue),
+                            (_editRequests[(s['id'] ?? '').toString()]?.isApproved ?? false)
+                                ? 'Edit (Approved)'
+                                : ((_editRequests[(s['id'] ?? '').toString()]?.isPending ?? false)
+                                    ? 'Edit Pending'
+                                    : 'Request Edit'),
+                            () => _showForm(s),
                           ),
                       ],
                     ),

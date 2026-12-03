@@ -21,6 +21,8 @@ import '../services/fiscal_year_service.dart';
 import '../services/auth_service.dart';
 import '../services/meta_service.dart';
 import '../widgets/test_whatsapp_dialog.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class ClientFilesScreen extends StatefulWidget {
   const ClientFilesScreen({super.key});
@@ -41,6 +43,7 @@ class _ClientFilesScreenState extends State<ClientFilesScreen> {
   List<amplify_models.Deals> _filtered = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
 
   DateTime _getWorkFileDate(amplify_models.Deals d) {
     if (d.created_at != null && d.created_at!.isNotEmpty) {
@@ -140,7 +143,16 @@ class _ClientFilesScreenState extends State<ClientFilesScreen> {
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('WorkFile', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   void _onPeriodChanged() {
@@ -231,11 +243,20 @@ class _ClientFilesScreenState extends State<ClientFilesScreen> {
 
   Future<void> _editWorkFile(amplify_models.Deals workFile) async {
     if (!_isAdmin) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Permission Denied: Only Admin can edit work files'), backgroundColor: Colors.red),
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'WorkFile',
+        recordId: workFile.id,
+        recordTitle: workFile.name ?? 'Work File',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('WorkFile', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
       );
-      return;
+      if (!allowed) return;
     }
+    if (!mounted) return;
     final nameController = TextEditingController(text: workFile.name);
     
     String currentType = workFile.work_type ?? '';
@@ -1725,12 +1746,40 @@ class _ClientFilesScreenState extends State<ClientFilesScreen> {
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                          if (_isAdmin)
+                                          if (_isAdmin) ...[
                                             IconButton(
                                               icon: const Icon(Icons.edit_outlined, color: Colors.blue, size: 20),
                                               tooltip: 'Edit Work File',
                                               onPressed: () => _editWorkFile(workFile),
                                             ),
+                                            IconButton(
+                                              icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+                                              tooltip: 'Delete Work File',
+                                              onPressed: () => _deleteWorkFile(workFile),
+                                            ),
+                                          ] else ...[
+                                            IconButton(
+                                              icon: Icon(
+                                                (_editRequests[workFile.id]?.isApproved ?? false)
+                                                    ? Icons.edit_outlined
+                                                    : ((_editRequests[workFile.id]?.isPending ?? false)
+                                                        ? Icons.hourglass_top_rounded
+                                                        : Icons.edit_calendar_rounded),
+                                                color: (_editRequests[workFile.id]?.isApproved ?? false)
+                                                    ? Colors.green
+                                                    : ((_editRequests[workFile.id]?.isPending ?? false)
+                                                        ? Colors.amber.shade800
+                                                        : Colors.blue),
+                                                size: 20,
+                                              ),
+                                              tooltip: (_editRequests[workFile.id]?.isApproved ?? false)
+                                                  ? 'Edit Work File (Approved)'
+                                                  : ((_editRequests[workFile.id]?.isPending ?? false)
+                                                      ? 'Edit Request Pending'
+                                                      : 'Request Edit'),
+                                              onPressed: () => _editWorkFile(workFile),
+                                            ),
+                                          ],
                                           IconButton(
                                             icon: const Icon(Icons.visibility_outlined, color: Colors.green, size: 20),
                                             tooltip: 'View Work File',
@@ -1944,6 +1993,8 @@ class WorkFileDetailDialog extends StatefulWidget {
 class _WorkFileDetailDialogState extends State<WorkFileDetailDialog> {
   late amplify_models.Deals _currentWorkFile;
   bool _isUploading = false;
+  bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   List<amplify_models.ActivityLogs> _logs = [];
   bool _isLoadingLogs = true;
   List<amplify_models.Deals> _subWorks = [];
@@ -1953,7 +2004,22 @@ class _WorkFileDetailDialogState extends State<WorkFileDetailDialog> {
     super.initState();
     _currentWorkFile = widget.workFile;
     _subWorks = widget.allWorkFiles.where((w) => w.contact_status == _currentWorkFile.id).toList();
+    _checkAdminRole();
     _fetchLogs();
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('WorkFile', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchLogs() async {
@@ -2718,25 +2784,27 @@ class _WorkFileDetailDialogState extends State<WorkFileDetailDialog> {
                           ],
                         ),
                       ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20),
-                        onPressed: () async {
-                          setState(() => _isUploading = true);
-                          try {
-                            final updatedWF = sw.copyWith(contact_status: '');
-                            await BackupAwareApi().update(updatedWF);
-                            setState(() {
-                              _subWorks.removeWhere((w) => w.id == sw.id);
-                            });
-                            widget.onUpdate();
-                          } catch (e) {
-                            debugPrint('Error removing sub work: $e');
-                          } finally {
-                            if (mounted) setState(() => _isUploading = false);
-                          }
-                        },
-                        tooltip: 'Remove Sub Work',
-                      ),
+                      trailing: _isAdmin
+                          ? IconButton(
+                              icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20),
+                              onPressed: () async {
+                                setState(() => _isUploading = true);
+                                try {
+                                  final updatedWF = sw.copyWith(contact_status: '');
+                                  await BackupAwareApi().update(updatedWF);
+                                  setState(() {
+                                    _subWorks.removeWhere((w) => w.id == sw.id);
+                                  });
+                                  widget.onUpdate();
+                                } catch (e) {
+                                  debugPrint('Error removing sub work: $e');
+                                } finally {
+                                  if (mounted) setState(() => _isUploading = false);
+                                }
+                              },
+                              tooltip: 'Remove Sub Work',
+                            )
+                          : null,
                     );
                   },
                 ),

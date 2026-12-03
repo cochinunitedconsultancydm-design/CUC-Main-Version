@@ -12,6 +12,8 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
 import '../services/logging_service.dart';
 import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class ServiceManagementScreen extends StatefulWidget {
   const ServiceManagementScreen({super.key});
@@ -24,6 +26,7 @@ class _ServiceManagementScreenState extends State<ServiceManagementScreen> {
   List<ServiceItem> _services = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   bool _isImporting = false;
   String _searchTerm = '';
 
@@ -36,7 +39,16 @@ class _ServiceManagementScreenState extends State<ServiceManagementScreen> {
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('Service', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchServices() async {
@@ -201,11 +213,22 @@ class _ServiceManagementScreenState extends State<ServiceManagementScreen> {
     }
   }
 
-  void _showEditForm(ServiceItem service) {
+  Future<void> _showEditForm(ServiceItem service) async {
     if (!_isAdmin) {
-      _showError('Permission Denied: Only Admin can edit services');
-      return;
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Service',
+        recordId: (service.id ?? '').toString(),
+        recordTitle: service.title,
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Service', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
     }
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -629,18 +652,39 @@ class _ServiceManagementScreenState extends State<ServiceManagementScreen> {
                     ),
                     Row(
                       children: [
-                        if (_isAdmin)
+                        if (_isAdmin) ...[
                           IconButton(
                             onPressed: () => _showEditForm(service),
                             icon: const Icon(Icons.edit_note_rounded, color: AppTheme.primaryColor),
                             tooltip: 'Edit Service',
                           ),
-                        if (_isAdmin)
                           IconButton(
                             onPressed: () => _confirmDelete(service),
                             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
                             tooltip: 'Delete',
                           ),
+                        ] else ...[
+                          IconButton(
+                            onPressed: () => _showEditForm(service),
+                            icon: Icon(
+                              (_editRequests[(service.id ?? '').toString()]?.isApproved ?? false)
+                                  ? Icons.edit_note_rounded
+                                  : ((_editRequests[(service.id ?? '').toString()]?.isPending ?? false)
+                                      ? Icons.hourglass_top_rounded
+                                      : Icons.edit_calendar_rounded),
+                              color: (_editRequests[(service.id ?? '').toString()]?.isApproved ?? false)
+                                  ? Colors.green
+                                  : ((_editRequests[(service.id ?? '').toString()]?.isPending ?? false)
+                                      ? Colors.amber.shade800
+                                      : Colors.blue),
+                            ),
+                            tooltip: (_editRequests[(service.id ?? '').toString()]?.isApproved ?? false)
+                                ? 'Edit Service (Approved)'
+                                : ((_editRequests[(service.id ?? '').toString()]?.isPending ?? false)
+                                    ? 'Edit Request Pending'
+                                    : 'Request Edit'),
+                          ),
+                        ],
                       ],
                     ),
                   ],

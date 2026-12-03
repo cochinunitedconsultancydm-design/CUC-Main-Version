@@ -13,6 +13,8 @@ import '../services/logging_service.dart';
 import '../widgets/premium_app_bar.dart';
 import '../widgets/compact_date_range_picker.dart';
 import '../services/billing_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 class CompanyBillManagementScreen extends StatefulWidget {
   const CompanyBillManagementScreen({super.key});
 
@@ -25,6 +27,7 @@ class _CompanyBillManagementScreenState extends State<CompanyBillManagementScree
   List<Map<String, dynamic>> _staffList = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   DateTime? _startDate;
   DateTime? _endDate;
   String _filterCategory = 'All';
@@ -41,7 +44,16 @@ class _CompanyBillManagementScreenState extends State<CompanyBillManagementScree
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('CompanyBill', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchBills() async {
@@ -89,6 +101,21 @@ class _CompanyBillManagementScreenState extends State<CompanyBillManagementScree
   ));
 
   Future<void> _showBillDialog([CompanyBill? bill]) async {
+    if (bill != null && !_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'CompanyBill',
+        recordId: bill.id.toString(),
+        recordTitle: bill.title,
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('CompanyBill', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final title = TextEditingController(text: bill?.title);
     final amount = TextEditingController(text: bill != null ? bill.amount.abs().toString() : '');
     final desc = TextEditingController(text: bill?.description);
@@ -721,9 +748,34 @@ class _CompanyBillManagementScreenState extends State<CompanyBillManagementScree
                 child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey))
               ),
               ElevatedButton.icon(
-                icon: const Icon(Icons.edit_rounded, size: 16),
-                label: const Text('Edit'),
-                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryColor, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                icon: Icon(
+                  (_isAdmin || (_editRequests[bill.id.toString()]?.isApproved ?? false))
+                      ? Icons.edit_rounded
+                      : ((_editRequests[bill.id.toString()]?.isPending ?? false)
+                          ? Icons.hourglass_top_rounded
+                          : Icons.edit_calendar_rounded),
+                  size: 16,
+                ),
+                label: Text(
+                  _isAdmin
+                      ? 'Edit'
+                      : ((_editRequests[bill.id.toString()]?.isApproved ?? false)
+                          ? 'Edit (Approved)'
+                          : ((_editRequests[bill.id.toString()]?.isPending ?? false)
+                              ? 'Edit Pending'
+                              : 'Request Edit')),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _isAdmin
+                      ? AppTheme.primaryColor
+                      : ((_editRequests[bill.id.toString()]?.isApproved ?? false)
+                          ? Colors.green.shade600
+                          : ((_editRequests[bill.id.toString()]?.isPending ?? false)
+                              ? Colors.amber.shade700
+                              : Colors.blue.shade700)),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
                 onPressed: () {
                   Navigator.pop(context);
                   _showBillDialog(bill);

@@ -129,6 +129,7 @@ class _HRDashboardScreenState extends State<HRDashboardScreen> {
   }
 
   Future<void> _cleanupFakeUsers() async {
+    if (!(await AuthService().isAdmin())) return;
     if (!mounted) return;
     setState(() => _isLoading = true);
     
@@ -551,16 +552,6 @@ class _HRDashboardScreenState extends State<HRDashboardScreen> {
                 const Text(
                   'Monitor attendance, manage staff profiles, and oversee HR operations efficiently.',
                   style: TextStyle(color: Colors.white70, fontSize: 14),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  onPressed: _cleanupFakeUsers,
-                  icon: const Icon(Icons.cleaning_services, size: 16),
-                  label: const Text('Clean Test Accounts'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.redAccent.withOpacity(0.8),
-                    foregroundColor: Colors.white,
-                  ),
                 ),
               ],
             ),

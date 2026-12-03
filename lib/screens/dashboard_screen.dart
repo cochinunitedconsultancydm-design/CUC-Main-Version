@@ -43,6 +43,8 @@ import '../utils/number_to_words.dart';
 import 'checklist_screen.dart';
 import '../services/checklist_service.dart';
 import 'office_details_screen.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 import 'property_management_screen.dart';
 import 'contact_book_screen.dart';
 import '../widgets/upcoming_deadlines_widget.dart';
@@ -380,7 +382,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (mounted) {
       setState(() {
-      _isAdmin = role == 'admin';
+      _isAdmin = AuthService.isAdminRole(role);
       _userRole = role ?? 'user';
       String displayName = name ?? 'User';
       if (displayName.isNotEmpty) {
@@ -1446,20 +1448,60 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Navigator.pop(sheetContext);
                   _duplicateBilling(Billing.fromMap(billingMap));
                 }),
-                _actionTile(Icons.edit_note_rounded, 'Edit Invoice', 'Modify billing details', Colors.blue, onTap: () {
+                _actionTile(Icons.edit_note_rounded, 'Edit Invoice', 'Modify billing details (Admin approval required)', Colors.blue, onTap: () async {
                   Navigator.pop(sheetContext);
+                  final bill = Billing.fromMap(billingMap);
+                  bool canEdit = _isAdmin;
+                  if (!canEdit) {
+                    final editReq = bill.data?['edit_request'];
+                    final cur = _userName.toLowerCase().trim();
+                    final reqBy = (editReq?['requested_by'] ?? '').toString().toLowerCase().trim();
+                    canEdit = editReq != null &&
+                        editReq['status'] == 'APPROVED' &&
+                        reqBy.isNotEmpty &&
+                        (reqBy == cur || cur.contains(reqBy) || reqBy.contains(cur));
+                  }
+                  if (!canEdit) {
+                    final existingMap = bill.data?['edit_request'];
+                    await showRequestEditPermissionDialog(
+                      this.context,
+                      module: 'Billing',
+                      recordId: bill.id ?? '',
+                      recordTitle: '${bill.invoiceNo ?? "Bill"} • ${bill.clientName ?? ""}',
+                      existingRequest: existingMap is Map
+                          ? EditRequestItem(
+                              id: 'BILLING:${bill.id}',
+                              module: 'Billing',
+                              recordId: bill.id ?? '',
+                              recordTitle: '${bill.invoiceNo ?? "Bill"} • ${bill.clientName ?? ""}',
+                              requestedBy: existingMap['requested_by']?.toString() ?? '',
+                              requestedByName: existingMap['requested_by_name']?.toString() ?? '',
+                              requestedAt: existingMap['requested_at']?.toString() ?? '',
+                              reasonCategory: existingMap['reason_category']?.toString() ?? '',
+                              reasonDetails: existingMap['reason_details']?.toString() ?? '',
+                              status: existingMap['status']?.toString() ?? 'PENDING',
+                              reviewRemarks: existingMap['review_remarks']?.toString(),
+                              billing: bill,
+                            )
+                          : null,
+                    );
+                    _fetchStats();
+                    return;
+                  }
+                  if (!mounted) return;
                   Navigator.push(this.context, MaterialPageRoute(builder: (c) => InvoiceCreatorPage(
-                    billing: Billing.fromMap(billingMap),
+                    billing: bill,
                     onSaved: (id) {
                       _fetchStats();
                       Navigator.pop(c);
                     },
                   )));
                 }),
-                _actionTile(Icons.delete_outline_rounded, 'Delete Invoice', 'Remove this record', Colors.red, onTap: () {
-                  Navigator.pop(sheetContext);
-                  _deleteBilling(Billing.fromMap(billingMap));
-                }),
+                if (_isAdmin)
+                  _actionTile(Icons.delete_outline_rounded, 'Delete Invoice', 'Remove this record', Colors.red, onTap: () {
+                    Navigator.pop(sheetContext);
+                    _deleteBilling(Billing.fromMap(billingMap));
+                  }),
                 _actionTile(Icons.cancel_outlined, 'Mark as Not Interested', 'Client declined payment', Colors.red, onTap: () {
                   Navigator.pop(sheetContext);
                   _showReasonDialog(this.context);
@@ -1607,6 +1649,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _deleteBilling(Billing b) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete invoices')),
+        );
+      }
+      return;
+    }
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: const Text('Confirm Delete', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
       content: Text('Are you sure you want to delete invoice ${b.invoiceNo}?\nThis action cannot be undone.'),

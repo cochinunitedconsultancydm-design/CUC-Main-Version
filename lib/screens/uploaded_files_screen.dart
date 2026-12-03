@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:amplify_storage_s3/amplify_storage_s3.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
 import 'package:cuc_app/services/supabase_backup_service.dart';
+import '../services/auth_service.dart';
 
 class UploadedFilesScreen extends StatefulWidget {
   const UploadedFilesScreen({super.key});
@@ -22,12 +23,19 @@ class _UploadedFilesScreenState extends State<UploadedFilesScreen> {
   List<ClientDocument> _documents = [];
   Map<String, String> _documentUploaders = {};
   bool _isLoading = true;
+  bool _isAdmin = false;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _fetchDocuments();
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    if (mounted) setState(() => _isAdmin = isAdmin);
   }
 
   Future<void> _fetchDocuments() async {
@@ -162,6 +170,14 @@ class _UploadedFilesScreenState extends State<UploadedFilesScreen> {
   }
 
   Future<void> _deleteDocument(ClientDocument doc) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete records'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -660,7 +676,7 @@ class _UploadedFilesScreenState extends State<UploadedFilesScreen> {
                           ),
                         ),
                       ),
-                    ] else ...[
+                    ] else if (_isAdmin) ...[
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () => _deleteDocument(doc),
@@ -924,16 +940,18 @@ class _UploadedFilesScreenState extends State<UploadedFilesScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          icon: const Icon(Icons.delete_sweep_rounded, color: Colors.redAccent, size: 20),
-                          onPressed: () => _deleteDocument(doc),
-                          tooltip: 'Delete Log',
-                          style: IconButton.styleFrom(
-                            backgroundColor: Colors.red.shade50,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        if (_isAdmin) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            icon: const Icon(Icons.delete_sweep_rounded, color: Colors.redAccent, size: 20),
+                            onPressed: () => _deleteDocument(doc),
+                            tooltip: 'Delete Log',
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.red.shade50,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     )
                   ),

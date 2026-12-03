@@ -90,12 +90,13 @@ class _LoginScreenState extends State<LoginScreen> {
           Navigator.of(context).pushReplacement(
             PageRouteBuilder(
               pageBuilder: (context, animation, secondaryAnimation) {
-                if (role == 'client') return const ClientPortalDashboardScreen();
-                if (role == 'admin') return const AdminDashboardScreen();
-                if (role == 'manager') return const ManagerDashboardScreen();
-                if (role == 'delivery') return const DeliveryDashboardScreen();
-                if (role == 'accountant') return const DashboardScreen();
-                if (role == 'hr') return const HRDashboardScreen();
+                final normalizedRole = role?.toLowerCase().trim();
+                if (normalizedRole == 'client') return const ClientPortalDashboardScreen();
+                if (AuthService.isAdminRole(normalizedRole)) return const AdminDashboardScreen();
+                if (normalizedRole == 'manager') return const ManagerDashboardScreen();
+                if (normalizedRole == 'delivery') return const DeliveryDashboardScreen();
+                if (normalizedRole == 'accountant') return const DashboardScreen();
+                if (normalizedRole == 'hr') return const HRDashboardScreen();
                 return const DashboardScreen();
               },
               transitionsBuilder: (context, animation, secondaryAnimation, child) {

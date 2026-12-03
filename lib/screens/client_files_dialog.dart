@@ -13,6 +13,8 @@ import '../models/client.dart';
 import '../services/logging_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
+import '../services/auth_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 // Isolate upload bytes was removed because Amplify Storage handles its own isolate/upload management.
 
@@ -28,6 +30,7 @@ class ClientFilesDialog extends StatefulWidget {
 
 class _ClientFilesDialogState extends State<ClientFilesDialog> {
   bool _isLoading = true;
+  bool _isAdmin = false;
   List<StorageItem> _personalFiles = [];
   List<StorageItem> _workItems = [];
   List<String> _workFolders = [];
@@ -39,7 +42,13 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _loadFiles();
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    if (mounted) setState(() => _isAdmin = isAdmin);
   }
 
   @override
@@ -438,6 +447,17 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
   }
 
   Future<void> _renameFile(String category, String oldFileName, String actualPath) async {
+    if (!_isAdmin) {
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'ClientFile',
+        recordId: actualPath,
+        recordTitle: oldFileName,
+      );
+      if (!allowed) return;
+    }
+    if (!mounted) return;
     final newNameCtrl = TextEditingController(text: oldFileName);
     final newName = await showDialog<String>(
       context: context,
@@ -495,6 +515,14 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
   }
 
   Future<void> _deleteFile(String category, String fileName, {bool isFolder = false}) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete files'), backgroundColor: Colors.redAccent),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -856,13 +884,15 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
-                        onPressed: () => _deleteFile('work', folderName, isFolder: true),
-                        tooltip: "Delete Folder",
-                        style: IconButton.styleFrom(backgroundColor: Colors.red.shade50),
-                      ),
-                      const SizedBox(width: 8),
+                      if (_isAdmin) ...[
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                          onPressed: () => _deleteFile('work', folderName, isFolder: true),
+                          tooltip: "Delete Folder",
+                          style: IconButton.styleFrom(backgroundColor: Colors.red.shade50),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       Icon(Icons.chevron_right, color: Colors.amber.shade700),
                     ],
                   ),
@@ -958,13 +988,15 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
                         tooltip: "Rename File",
                         style: IconButton.styleFrom(backgroundColor: Colors.blue.shade50),
                       ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
-                        onPressed: () => _deleteFile(category, itemName),
-                        tooltip: "Delete File",
-                        style: IconButton.styleFrom(backgroundColor: Colors.red.shade50),
-                      ),
+                      if (_isAdmin) ...[
+                        const SizedBox(width: 8),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                          onPressed: () => _deleteFile(category, itemName),
+                          tooltip: "Delete File",
+                          style: IconButton.styleFrom(backgroundColor: Colors.red.shade50),
+                        ),
+                      ],
                     ],
                   ),
             ),

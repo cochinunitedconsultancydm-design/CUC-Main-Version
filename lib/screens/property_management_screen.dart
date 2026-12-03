@@ -11,6 +11,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
 import '../services/logging_service.dart';
 import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 class PropertyManagementScreen extends StatefulWidget {
   const PropertyManagementScreen({super.key});
 
@@ -22,6 +24,7 @@ class _PropertyManagementScreenState extends State<PropertyManagementScreen> {
   List<amplify_models.Properties> _properties = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   String _searchTerm = '';
 
   @override
@@ -33,7 +36,16 @@ class _PropertyManagementScreenState extends State<PropertyManagementScreen> {
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('Property', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchProperties() async {
@@ -74,11 +86,22 @@ class _PropertyManagementScreenState extends State<PropertyManagementScreen> {
     );
   }
 
-  void _showEditForm([amplify_models.Properties? property]) {
+  Future<void> _showEditForm([amplify_models.Properties? property]) async {
     if (property != null && !_isAdmin) {
-      _showError('Permission Denied: Only Admin can edit properties');
-      return;
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'Property',
+        recordId: property.id,
+        recordTitle: property.property_name ?? 'Property',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('Property', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
     }
+    if (!mounted) return;
     final formWidget = _EditPropertyForm(
       property: property,
       onSaved: () {
@@ -759,6 +782,27 @@ class _PropertyManagementScreenState extends State<PropertyManagementScreen> {
                                     hoverColor: Colors.red.withValues(alpha: 0.1),
                                   ),
                                 ],
+                              )
+                            else
+                              IconButton(
+                                icon: Icon(
+                                  (_editRequests[prop.id]?.isApproved ?? false)
+                                      ? Icons.edit_outlined
+                                      : ((_editRequests[prop.id]?.isPending ?? false)
+                                          ? Icons.hourglass_top_rounded
+                                          : Icons.edit_calendar_rounded),
+                                  color: (_editRequests[prop.id]?.isApproved ?? false)
+                                      ? Colors.green
+                                      : ((_editRequests[prop.id]?.isPending ?? false)
+                                          ? Colors.amber.shade800
+                                          : Colors.blue),
+                                ),
+                                onPressed: () => _showEditForm(prop),
+                                tooltip: (_editRequests[prop.id]?.isApproved ?? false)
+                                    ? 'Edit Property (Approved)'
+                                    : ((_editRequests[prop.id]?.isPending ?? false)
+                                        ? 'Edit Request Pending'
+                                        : 'Request Edit'),
                               ),
                           ],
                         ),

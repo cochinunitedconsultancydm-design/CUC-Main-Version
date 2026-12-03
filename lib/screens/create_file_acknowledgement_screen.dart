@@ -13,6 +13,7 @@ import '../models/inward_post_model.dart';
 import '../services/inward_post_service.dart';
 import '../models/deal.dart';
 import '../services/deal_service.dart';
+import '../services/auth_service.dart';
 import '../widgets/premium_app_bar.dart';
 
 class CreateFileAcknowledgementScreen extends StatefulWidget {
@@ -278,6 +279,14 @@ class _CreateFileAcknowledgementScreenState extends State<CreateFileAcknowledgem
   }
 
   Future<void> _deletePost(BuildContext context) async {
+    if (!AuthService.isAdminRole(widget.currentUserRole)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete acknowledgements'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1122,7 +1131,7 @@ class _CreateFileAcknowledgementScreenState extends State<CreateFileAcknowledgem
                     if (!isMobile)
                       Row(
                         children: [
-                          if (widget.editingPost != null) ...[
+                          if (widget.editingPost != null && AuthService.isAdminRole(widget.currentUserRole)) ...[
                             IconButton(
                               onPressed: () => _deletePost(context),
                               icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -1264,7 +1273,7 @@ class _CreateFileAcknowledgementScreenState extends State<CreateFileAcknowledgem
                 title: Text(widget.editingPost != null ? 'Edit Acknowledgement' : 'New Acknowledgement', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                 leading: IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20)),
                 actions: [
-                  if (widget.editingPost != null)
+                  if (widget.editingPost != null && AuthService.isAdminRole(widget.currentUserRole))
                     IconButton(
                       onPressed: () => _deletePost(context),
                       icon: const Icon(Icons.delete_outline, color: Colors.white),

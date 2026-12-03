@@ -13,6 +13,8 @@ import 'package:amplify_flutter/amplify_flutter.dart';
 import '../models/ModelProvider.dart' as amplify_models;
 import 'package:cuc_app/services/backup_aware_api.dart';
 import '../services/auth_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class DscManagementScreen extends StatefulWidget {
   const DscManagementScreen({super.key});
@@ -28,6 +30,7 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
   List<Map<String, dynamic>> _clientsList = [];
   bool _isLoading = true;
   bool _isAdmin = false;
+  Map<String, EditRequestItem> _editRequests = {};
   String _searchTerm = '';
   String _statusFilter = 'All'; // All, Active, Expiring, Expired
 
@@ -41,7 +44,16 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
 
   Future<void> _checkAdminRole() async {
     final isAdmin = await AuthService().isAdmin();
-    if (mounted) setState(() => _isAdmin = isAdmin);
+    Map<String, EditRequestItem> reqs = {};
+    if (!isAdmin) {
+      reqs = await EditRequestService().getModuleRequestsForCurrentUser('DSC', forceRefresh: true);
+    }
+    if (mounted) {
+      setState(() {
+        _isAdmin = isAdmin;
+        _editRequests = reqs;
+      });
+    }
   }
 
   Future<void> _fetchClients() async {
@@ -338,11 +350,22 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
   // ==========================================
   // ADD / EDIT FORM (REDESIGNED WITH CONNECT CLIENT)
   // ==========================================
-  void _showRecordForm([DscRecord? record]) {
+  Future<void> _showRecordForm([DscRecord? record]) async {
     if (record != null && !_isAdmin) {
-      _showError('Permission Denied: Only Admin can edit DSC records');
-      return;
+      final allowed = await ensureEditPermissionOrRequest(
+        context,
+        isAdmin: _isAdmin,
+        module: 'DSC',
+        recordId: (record.id ?? '').toString(),
+        recordTitle: '${record.clientName ?? "DSC"} (${record.username ?? ""})',
+        onRequestSubmitted: () async {
+          final map = await EditRequestService().getModuleRequestsForCurrentUser('DSC', forceRefresh: true);
+          if (mounted) setState(() => _editRequests = map);
+        },
+      );
+      if (!allowed) return;
     }
+    if (!mounted) return;
 
     final clientNameController = TextEditingController(text: record?.clientName);
     final emailController = TextEditingController(text: record?.emailId);
@@ -1538,6 +1561,40 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.red,
                             side: const BorderSide(color: Colors.red),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ] else ...[
+                        OutlinedButton.icon(
+                          onPressed: () => _showRecordForm(r),
+                          icon: Icon(
+                            (_editRequests[(r.id ?? '').toString()]?.isApproved ?? false)
+                                ? Icons.edit_outlined
+                                : ((_editRequests[(r.id ?? '').toString()]?.isPending ?? false)
+                                    ? Icons.hourglass_top_rounded
+                                    : Icons.edit_calendar_rounded),
+                            size: 16,
+                          ),
+                          label: Text(
+                            (_editRequests[(r.id ?? '').toString()]?.isApproved ?? false)
+                                ? 'Edit (Approved)'
+                                : ((_editRequests[(r.id ?? '').toString()]?.isPending ?? false)
+                                    ? 'Edit Pending'
+                                    : 'Request Edit'),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: (_editRequests[(r.id ?? '').toString()]?.isApproved ?? false)
+                                ? Colors.green.shade700
+                                : ((_editRequests[(r.id ?? '').toString()]?.isPending ?? false)
+                                    ? Colors.amber.shade800
+                                    : const Color(0xFF2563EB)),
+                            side: BorderSide(
+                              color: (_editRequests[(r.id ?? '').toString()]?.isApproved ?? false)
+                                  ? Colors.green.shade400
+                                  : ((_editRequests[(r.id ?? '').toString()]?.isPending ?? false)
+                                      ? Colors.amber.shade400
+                                      : const Color(0xFF2563EB)),
+                            ),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                         ),

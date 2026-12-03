@@ -14,6 +14,7 @@ import '../models/inward_post_model.dart';
 import '../services/inward_post_service.dart';
 import '../services/logging_service.dart';
 import '../services/supabase_backup_service.dart';
+import '../services/auth_service.dart';
 
 class InwardPostScreen extends StatefulWidget {
   final String currentUserRole;
@@ -1046,6 +1047,14 @@ class _InwardPostScreenState extends State<InwardPostScreen> {
 
   // --- DELETE POST ---
   Future<void> _deletePost(InwardPost post) async {
+    if (!AuthService.isAdminRole(widget.currentUserRole)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete post entries'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -1803,8 +1812,8 @@ class _InwardPostScreenState extends State<InwardPostScreen> {
                 style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
               ),
 
-              // Delete button for Admin / Manager
-              if (widget.currentUserRole == 'admin' || widget.currentUserRole == 'manager') ...[
+              // Delete button for Admin only
+              if (AuthService.isAdminRole(widget.currentUserRole)) ...[
                 const SizedBox(width: 4),
                 IconButton(
                   icon: const Icon(Icons.delete_outline_rounded, size: 16, color: Colors.grey),

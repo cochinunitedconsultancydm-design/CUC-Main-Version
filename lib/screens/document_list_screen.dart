@@ -13,6 +13,7 @@ import '../services/google_docs_service.dart';
 import 'google_docs_webview_screen.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
 import '../services/logging_service.dart';
+import '../services/auth_service.dart';
 
 
 class DocumentListScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _DocumentListScreenState extends State<DocumentListScreen> {
   List<drive.File> _documents = [];
   String _searchQuery = '';
   bool _isLoading = false;
+  bool _isAdmin = false;
   String? _currentUser;
   Map<String, String> _docLinkToDealName = {};
   Map<String, String> _docLinkToClientName = {};
@@ -34,7 +36,13 @@ class _DocumentListScreenState extends State<DocumentListScreen> {
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _checkSignInStatus();
+  }
+
+  Future<void> _checkAdminRole() async {
+    final isAdmin = await AuthService().isAdmin();
+    if (mounted) setState(() => _isAdmin = isAdmin);
   }
 
   Future<void> _checkSignInStatus() async {
@@ -703,6 +711,14 @@ class _DocumentListScreenState extends State<DocumentListScreen> {
   }
 
   Future<void> _confirmDelete(drive.File doc) async {
+    if (!_isAdmin) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission Denied: Only Admin can delete documents'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -925,11 +941,12 @@ class _DocumentListScreenState extends State<DocumentListScreen> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
-                  onPressed: () => _confirmDelete(doc),
-                  tooltip: 'Delete Document',
-                ),
+                if (_isAdmin)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
+                    onPressed: () => _confirmDelete(doc),
+                    tooltip: 'Delete Document',
+                  ),
                 const Icon(Icons.open_in_new, color: AppTheme.primaryColor, size: 18),
               ],
             ),

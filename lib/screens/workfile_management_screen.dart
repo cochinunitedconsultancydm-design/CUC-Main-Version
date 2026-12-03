@@ -147,7 +147,7 @@ class _WorkfileManagementScreenState extends State<WorkfileManagementScreen> {
     _currentUserEmail = prefs.getString('user_email') ?? '';
     _currentUserName = prefs.getString('user_name') ?? (_currentUserEmail.isNotEmpty ? _currentUserEmail : 'Staff User');
     final role = prefs.getString('user_role');
-    if (mounted) setState(() => _isAdmin = role?.toLowerCase() == 'admin');
+    if (mounted) setState(() => _isAdmin = AuthService.isAdminRole(role));
 
     try {
       final req = ModelQueries.list(amplify_models.Users.classType, limit: 10000);

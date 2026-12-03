@@ -15,6 +15,8 @@ import '../services/meta_service.dart';
 import '../widgets/premium_app_bar.dart';
 import '../widgets/slide_to_action.dart';
 import '../services/excel_service.dart';
+import '../services/edit_request_service.dart';
+import '../widgets/edit_request_dialog.dart';
 
 class _TaskDraft {
   final TextEditingController titleController = TextEditingController();
@@ -842,6 +844,76 @@ class _ChecklistScreenState extends State<ChecklistScreen> with SingleTickerProv
                           _showDeleteConfirmation(checklist);
                         },
                       ),
+                    ] else ...[
+                      FutureBuilder<EditRequestItem?>(
+                        future: EditRequestService().getLatestRequestForRecord('Checklist', checklist.id.toString()),
+                        builder: (ctx, snap) {
+                          final req = snap.data;
+                          final isApproved = req?.isApproved ?? false;
+                          final isPending = req?.isPending ?? false;
+                          return IconButton(
+                            icon: Icon(
+                              isApproved ? Icons.edit : (isPending ? Icons.hourglass_top_rounded : Icons.edit_calendar_rounded),
+                              color: isApproved ? Colors.green : (isPending ? Colors.amber.shade800 : Colors.blue),
+                              size: 20,
+                            ),
+                            tooltip: isApproved ? 'Edit Task (Approved)' : (isPending ? 'Edit Request Pending' : 'Request Edit'),
+                            splashRadius: 20,
+                            onPressed: () async {
+                              final parentCtx = this.context;
+                              Navigator.pop(context);
+                              final allowed = await ensureEditPermissionOrRequest(
+                                parentCtx,
+                                isAdmin: _isAdmin,
+                                module: 'Checklist',
+                                recordId: checklist.id.toString(),
+                                recordTitle: checklist.title,
+                              );
+                              if (!allowed || !parentCtx.mounted) return;
+                              _editingChecklist = checklist;
+                              for (var draft in _taskDrafts) draft.dispose();
+                              _taskDrafts = [_TaskDraft()];
+                              _taskDrafts[0].titleController.text = checklist.title.replaceAll(RegExp(r'^\[.*?\]\s+'), '');
+                              final descLines = (checklist.description ?? '').split('\n');
+                              if (descLines.isNotEmpty && descLines.last.startsWith('[PRIORITY]')) {
+                                _taskDrafts[0].priority = descLines.last.replaceFirst('[PRIORITY]', '').trim();
+                                _taskDrafts[0].descController.text = descLines.sublist(0, descLines.length - 1).join('\n');
+                              } else {
+                                _taskDrafts[0].descController.text = checklist.description ?? '';
+                                _taskDrafts[0].priority = checklist.priority;
+                              }
+                              final timeMatch = RegExp(r'^\[(.*?)\]').firstMatch(checklist.title);
+                              if (timeMatch != null) {
+                                try {
+                                  final t = DateFormat('h:mm a').parse(timeMatch.group(1)!);
+                                  _taskDrafts[0].time = TimeOfDay.fromDateTime(t);
+                                } catch (_) {}
+                              }
+                              _selectedDealId = checklist.dealId;
+                              if (checklist.dueDate != null) {
+                                try {
+                                  _taskDrafts[0].date = DateTime.parse(checklist.dueDate!);
+                                } catch (_) {}
+                              }
+                              _selectedStaff.clear();
+                              if (checklist.responsibleId != null) {
+                                final u = _users.firstWhere((u) => u['id'] == checklist.responsibleId, orElse: () => {});
+                                if (u.isNotEmpty) _selectedStaff.add(u);
+                              }
+                              showDialog(
+                                context: parentCtx,
+                                builder: (context) => StatefulBuilder(
+                                  builder: (context, setDialogState) => Dialog(
+                                    backgroundColor: Colors.transparent,
+                                    insetPadding: const EdgeInsets.all(24),
+                                    child: _buildCreateForm(setDialogState),
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
                     ],
                     const SizedBox(width: 8),
                     InkWell(
@@ -1029,7 +1101,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> with SingleTickerProv
                       ],
                       
                       // Actions
-                      if (isAssignedToMe && (currentStatus == 'Pending' || currentStatus == 'In Progress' || currentStatus == 'Picked')) ...[
+                      if ((_isAdmin || isAssignedToMe) && (currentStatus == 'Pending' || currentStatus == 'In Progress' || currentStatus == 'Picked')) ...[
                         const Divider(height: 32),
                         const Text("Action Required", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                         const SizedBox(height: 16),

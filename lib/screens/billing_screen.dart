@@ -364,7 +364,7 @@ class _BillingScreenState extends State<BillingScreen> {
 
       if (newlySynced > 0 && mounted) {
         _msg('Auto-synced $newlySynced newly paid invoice(s) into Bills & Accounts/Expenses!', true);
-        _fetchBillings(refresh: false);
+        _fetchBillings(refresh: true);
       }
     } catch (_) {
     } finally {
@@ -386,12 +386,13 @@ class _BillingScreenState extends State<BillingScreen> {
     bool sendReceipt = true;
     final receivedController = TextEditingController(text: currentBalance.toStringAsFixed(0));
     String dialogDiscount = b.data?['discount']?.toString() ?? '0';
+    final discountController = TextEditingController(text: dialogDiscount);
     double newBalance = 0;
 
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(
       builder: (context, setState) {
         double receivedAmount = double.tryParse(receivedController.text) ?? 0;
-        double discountAmount = double.tryParse(dialogDiscount) ?? 0;
+        double discountAmount = double.tryParse(discountController.text) ?? 0;
         newBalance = currentBalance - receivedAmount - discountAmount;
         if (newBalance < 0) newBalance = 0;
 
@@ -421,7 +422,7 @@ class _BillingScreenState extends State<BillingScreen> {
               ),
               const SizedBox(height: 12),
               TextField(
-                controller: TextEditingController(text: dialogDiscount),
+                controller: discountController,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'Discount Allowed (₹)', border: OutlineInputBorder(), isDense: true),
                 onChanged: (val) {
@@ -511,8 +512,21 @@ class _BillingScreenState extends State<BillingScreen> {
         await _log.logAction(action: 'INVOICE_PAYMENT', targetType: 'Invoice', targetId: b.invoiceNo ?? '', details: 'Recorded payment of ₹$newlyReceived');
 
         if (sendReceipt) {
+          final updatedBillingForReceipt = Billing(
+            id: b.id,
+            clientName: b.clientName,
+            invoiceNo: b.invoiceNo,
+            date: b.date,
+            amount: b.amount,
+            type: b.type,
+            category: b.category,
+            authorities: b.authorities,
+            status: isPaid ? 'Received' : (totalReceived > 0 ? 'Part Payment' : 'Pending'),
+            createdAt: b.createdAt,
+            data: d,
+          );
           unawaited(ReceiptService().sendReceiptAutomatically(
-            billing: b,
+            billing: updatedBillingForReceipt,
             paidAmount: newlyReceived > 0 ? newlyReceived : currentBalance,
             forceSend: true,
           ));
@@ -1384,7 +1398,7 @@ class _BillingScreenState extends State<BillingScreen> {
                                   if (mounted) {
                                     Navigator.pop(context);
                                     _msg('✅ Payment link automatically sent to $enteredPhone via WhatsApp Hook!', true);
-                                    _fetchBillings();
+                                    _fetchBillings(refresh: true);
                                   }
                                 } else {
                                   // Graceful fallback to WhatsApp App
@@ -1403,7 +1417,7 @@ class _BillingScreenState extends State<BillingScreen> {
                                   if (mounted) {
                                     Navigator.pop(context);
                                     _msg('WhatsApp Hook note (${sendResult.error}). Opened in WhatsApp App.', true);
-                                    _fetchBillings();
+                                    _fetchBillings(refresh: true);
                                   }
                                 }
                               } else {
@@ -1423,7 +1437,7 @@ class _BillingScreenState extends State<BillingScreen> {
                                 if (mounted) {
                                   Navigator.pop(context);
                                   _msg('Payment link opened in WhatsApp App!', true);
-                                  _fetchBillings();
+                                  _fetchBillings(refresh: true);
                                 }
                               }
                             } catch (e) {
@@ -1655,9 +1669,9 @@ class _BillingScreenState extends State<BillingScreen> {
       totalAmount: b.amount ?? '0/-',
       amountInWords: amtInWords,
       outstandingAmount: '0/-',
-      advanceReceived: b.amount ?? '0/-',
+      advanceReceived: (d['advance_received']?.toString().isNotEmpty == true) ? d['advance_received'].toString() : (b.amount ?? '0/-'),
       grandTotal: b.amount ?? '0/-',
-      balanceDue: '0/-',
+      balanceDue: (d['balance_due']?.toString().isNotEmpty == true) ? d['balance_due'].toString() : '0/-',
       quotationTerms: d['quotation_terms'] != null ? List<String>.from(d['quotation_terms']) : null,
       isReceipt: true,
     );
@@ -2524,7 +2538,7 @@ class _BillingScreenState extends State<BillingScreen> {
                         ),
                       ),
                     const SizedBox(width: 8),
-                    _actionBtn(Icons.refresh_rounded, 'Refresh', Colors.blue, _fetchBillings),
+                    _actionBtn(Icons.refresh_rounded, 'Refresh', Colors.blue, () => _fetchBillings(refresh: true)),
                     const SizedBox(width: 8),
                     _actionBtn(Icons.file_download_rounded, 'Export', Colors.green, () async { 
                       try { final p = await _excel.exportBillings(_billings); if (p != null) _msg('Exported to $p', true); } catch (e) { _msg('$e', false); }
@@ -3358,7 +3372,7 @@ class _InvoiceCreatorPageState extends State<InvoiceCreatorPage> {
     _isToSameAsClient = b?.data?['is_to_same_as_client'] ?? true;
     _customToCtrl = TextEditingController(text: b?.data?['custom_to'] ?? '');
     _customToCtrl.addListener(() => setState(() {}));
-    _date = TextEditingController(text: b?.date != null && b!.date!.isNotEmpty ? b.date : DateFormat('dd/MM/yyyy').format(DateTime.now()));
+    _date = TextEditingController(text: (b?.date != null && b!.date!.isNotEmpty) ? b.date! : DateFormat('dd/MM/yyyy').format(DateTime.now()));
     _deadlineDate = TextEditingController(text: b?.data?['payment_deadline']?.toString() ?? '');
     _invoiceNo = TextEditingController(text: b?.invoiceNo);
     _outstanding = TextEditingController(text: b?.outstandingAmount);
@@ -3366,7 +3380,7 @@ class _InvoiceCreatorPageState extends State<InvoiceCreatorPage> {
     _discount = TextEditingController(text: b?.data?['discount']?.toString() ?? '');
     _approvedAmount = TextEditingController(text: b?.data?['approved_amount']?.toString() ?? '');
     _authorities = b?.authorities ?? '';
-    _items = List<Map<String, dynamic>>.from(b?.items?.map((e) => Map<String, dynamic>.from(e)) ?? [{'description': '', 'amount': '', 'isHeading': false}]);
+    _items = List<Map<String, dynamic>>.from(b != null ? b.items.map((e) => Map<String, dynamic>.from(e)) : [{'description': '', 'amount': '', 'isHeading': false}]);
     
     for (var item in _items) {
       if (!item.containsKey('isHeading')) {

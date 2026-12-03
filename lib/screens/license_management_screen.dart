@@ -387,10 +387,24 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
 
     if (confirmed == true) {
       try {
-        final updatedModel = amplify_models.ClientLicenses(
-          id: license.id.toString(),
-          status: 'Renewed'
+        final existReq = ModelQueries.get(
+          amplify_models.ClientLicenses.classType,
+          amplify_models.ClientLicensesModelIdentifier(id: license.id.toString()),
         );
+        final existRes = await Amplify.API.query(request: existReq).response;
+        final updatedModel = existRes.data != null
+            ? existRes.data!.copyWith(status: 'Renewed')
+            : amplify_models.ClientLicenses(
+                id: license.id.toString(),
+                client_id: license.clientId,
+                license_type_id: license.licenseTypeId,
+                service_date: license.serviceDate?.toIso8601String(),
+                expiry_date: license.expiryDate?.toIso8601String(),
+                file_no: license.fileNo,
+                notes: license.notes,
+                manual_client_name: license.manualClientName,
+                status: 'Renewed',
+              );
         await BackupAwareApi().update(updatedModel);
         
         final newLicense = amplify_models.ClientLicenses(
@@ -443,10 +457,24 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
 
     if (confirmed == true) {
       try {
-        final updatedModel = amplify_models.ClientLicenses(
-          id: license.id.toString(),
-          status: 'Not Interested'
+        final existReq = ModelQueries.get(
+          amplify_models.ClientLicenses.classType,
+          amplify_models.ClientLicensesModelIdentifier(id: license.id.toString()),
         );
+        final existRes = await Amplify.API.query(request: existReq).response;
+        final updatedModel = existRes.data != null
+            ? existRes.data!.copyWith(status: 'Not Interested')
+            : amplify_models.ClientLicenses(
+                id: license.id.toString(),
+                client_id: license.clientId,
+                license_type_id: license.licenseTypeId,
+                service_date: license.serviceDate?.toIso8601String(),
+                expiry_date: license.expiryDate?.toIso8601String(),
+                file_no: license.fileNo,
+                notes: license.notes,
+                manual_client_name: license.manualClientName,
+                status: 'Not Interested',
+              );
         await BackupAwareApi().update(updatedModel);
         await LoggingService().logAction(action: 'LICENSE_UPDATED', targetType: 'License', targetId: license.id.toString(), details: 'Marked license ${license.fileNo} as Not Interested');
         _fetchLicenses();
@@ -705,10 +733,14 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
     final fileNoController = TextEditingController(text: license?.fileNo);
     final notesController = TextEditingController(text: license?.notes);
     int? selectedTypeId = license?.licenseTypeId;
-    
-    // Default to first type if adding new and types exist
-    if (selectedTypeId == null && _licenseTypes.isNotEmpty) {
-      selectedTypeId = _licenseTypes.first['id'] as int;
+
+    int? parseTypeId(dynamic v) => v is int ? v : int.tryParse(v?.toString() ?? '');
+    final validTypeItems = _licenseTypes.where((t) => parseTypeId(t['id']) != null).toList();
+    if (selectedTypeId == null && validTypeItems.isNotEmpty) {
+      selectedTypeId = parseTypeId(validTypeItems.first['id']);
+    }
+    if (selectedTypeId != null && !validTypeItems.any((t) => parseTypeId(t['id']) == selectedTypeId)) {
+      selectedTypeId = validTypeItems.isNotEmpty ? parseTypeId(validTypeItems.first['id']) : null;
     }
     
     DateTime? serviceDate = license?.serviceDate;
@@ -730,9 +762,9 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
                   DropdownButtonFormField<int>(
                     initialValue: selectedTypeId,
                     decoration: const InputDecoration(labelText: 'Licence Type'),
-                    items: _licenseTypes.map((t) => DropdownMenuItem<int>(
-                      value: t['id'] as int,
-                      child: Text(t['name']),
+                    items: validTypeItems.map((t) => DropdownMenuItem<int>(
+                      value: parseTypeId(t['id'])!,
+                      child: Text(t['name']?.toString() ?? ''),
                     )).toList(),
                     onChanged: (v) => setModalState(() => selectedTypeId = v),
                   ),
@@ -808,15 +840,31 @@ class _LicenseManagementScreenState extends State<LicenseManagementScreen> {
                     await BackupAwareApi().create(newLic);
                     await LoggingService().logAction(action: 'LICENSE_CREATED', targetType: 'License', targetId: newLic.id, details: 'Created license for ${clientNameController.text}');
                   } else {
-                    final updateLic = amplify_models.ClientLicenses(
-                      id: license.id.toString(),
-                      manual_client_name: clientNameController.text,
-                      license_type_id: selectedTypeId,
-                      file_no: fileNoController.text,
-                      service_date: serviceDate?.toIso8601String(),
-                      expiry_date: expiryDate?.toIso8601String(),
-                      notes: notesController.text,
+                    final existReq = ModelQueries.get(
+                      amplify_models.ClientLicenses.classType,
+                      amplify_models.ClientLicensesModelIdentifier(id: license.id.toString()),
                     );
+                    final existRes = await Amplify.API.query(request: existReq).response;
+                    final updateLic = existRes.data != null
+                        ? existRes.data!.copyWith(
+                            manual_client_name: clientNameController.text,
+                            license_type_id: selectedTypeId,
+                            file_no: fileNoController.text,
+                            service_date: serviceDate?.toIso8601String(),
+                            expiry_date: expiryDate?.toIso8601String(),
+                            notes: notesController.text,
+                          )
+                        : amplify_models.ClientLicenses(
+                            id: license.id.toString(),
+                            client_id: license.clientId,
+                            manual_client_name: clientNameController.text,
+                            license_type_id: selectedTypeId,
+                            file_no: fileNoController.text,
+                            service_date: serviceDate?.toIso8601String(),
+                            expiry_date: expiryDate?.toIso8601String(),
+                            notes: notesController.text,
+                            status: license.status ?? 'Active',
+                          );
                     await BackupAwareApi().update(updateLic);
                     await LoggingService().logAction(action: 'LICENSE_UPDATED', targetType: 'License', targetId: updateLic.id, details: 'Updated license for ${clientNameController.text}');
                   }

@@ -206,12 +206,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _sendMessage() async {
-    final attachmentId = _selectedDeal?.id;
-    final attachmentType = attachmentId != null ? 'work' : null;
+    final rawAttachId = _selectedDeal?.id;
+    final attachmentId = rawAttachId != null ? int.tryParse(rawAttachId.toString()) : null;
+    final attachmentType = rawAttachId != null ? 'work' : null;
+    final extraWorkNote = (rawAttachId != null && attachmentId == null) ? '\n[Workfile: ${_selectedDeal?.name ?? rawAttachId}]' : '';
 
-    if (_msgController.text.trim().isEmpty && attachmentId == null) return;
+    if (_msgController.text.trim().isEmpty && rawAttachId == null) return;
     
-    final content = _msgController.text.trim();
+    final content = (_msgController.text.trim() + extraWorkNote).trim();
     _msgController.clear();
     setState(() => _selectedDeal = null);
     
@@ -488,7 +490,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: Column(
                               crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                               children: [
-                                if (m['attachment_type'] == 'work' && m['attachment_id'] != null)
+                                if (m['attachment_type'] == 'work' && m['attachment_id'] != null && int.tryParse(m['attachment_id'].toString()) != null)
                                   FutureBuilder<Deal?>(
                                     future: DealService().getDealById(int.parse(m['attachment_id'].toString())),
                                     builder: (context, snapshot) {

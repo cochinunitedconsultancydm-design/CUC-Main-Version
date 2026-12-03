@@ -38,8 +38,6 @@ import 'verification_history_view.dart';
 import 'property_management_screen.dart';
 import 'company_bill_management_screen.dart';
 import 'office_details_screen.dart';
-import '../utils/number_to_words.dart';
-import '../services/checklist_service.dart';
 import '../widgets/startup_task_popup.dart';
 import '../services/auto_backup_service.dart';
 import 'formats_screen.dart';
@@ -57,6 +55,7 @@ class AdminDashboardScreen extends StatefulWidget {
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   int _selectedIndex = 0;
   bool _isLoading = true;
+  bool _isSyncingS3Files = false;
   Map<String, dynamic> _adminStats = {
     'totalClients': '0',
     'activeLicenses': '0',
@@ -874,15 +873,46 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 20),
             ),
           ),
+          const SizedBox(height: 16),
           ElevatedButton.icon(
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Starting S3 file sync in background. Check console for progress.')),
-              );
-              SupabaseBackupService().syncMissingFiles();
-            },
-            icon: const Icon(Icons.cloud_sync_rounded),
-            label: const Text('Sync S3 Files to Supabase'),
+            onPressed: _isSyncingS3Files
+                ? null
+                : () async {
+                    setState(() => _isSyncingS3Files = true);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Checking Supabase Storage and syncing S3 files...')),
+                    );
+                    final res = await SupabaseBackupService().syncMissingFiles();
+                    if (!mounted) return;
+                    setState(() => _isSyncingS3Files = false);
+                    if (res['ok'] == true) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: Colors.green,
+                          content: Text(
+                            'S3 Sync complete: ${res['synced']} uploaded, ${res['skipped']} already synced'
+                            '${(res['failed'] ?? 0) > 0 ? ', ${res['failed']} failed' : ''}.',
+                          ),
+                        ),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: Colors.red.shade700,
+                          duration: const Duration(seconds: 6),
+                          content: Text(res['error']?.toString() ?? 'S3 file sync failed.'),
+                        ),
+                      );
+                    }
+                  },
+            icon: _isSyncingS3Files
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.cloud_sync_rounded),
+            label: Text(_isSyncingS3Files ? 'Syncing S3 Files...' : 'Sync S3 Files to Supabase'),
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 20),
             ),

@@ -287,7 +287,11 @@ class BillingService {
         final invNo = b.invoice_no?.toLowerCase() ?? '';
         final dataStr = b.data?.toLowerCase() ?? '';
         final amt = b.amount?.toLowerCase() ?? '';
-        final phone = clientDetails[b.client_name]?['phone']?.toLowerCase() ?? '';
+        final trimmedClient = b.client_name?.trim() ?? '';
+        final phone = (clientDetails[trimmedClient]?['phone'] ??
+                clientDetails[trimmedClient.toLowerCase()]?['phone'] ??
+                '')
+            .toLowerCase();
         if (!cName.contains(query) && 
             !invNo.contains(query) &&
             !dataStr.contains(query) &&
@@ -704,15 +708,31 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
     try {
       final link = await RazorpayService().fetchPaymentLink(linkId);
       if (link != null && (link.status == 'paid' || link.status == 'partially_paid')) {
-        // Idempotency: if this exact payment ID was already processed, do not re-process
-        if (data['razorpay_payment_id'] != null && data['razorpay_payment_id'].toString() == link.id.toString()) {
+        final existingPayId = data['razorpay_payment_id']?.toString() ?? '';
+        double prevReceived = 0;
+        if (data['advance_received'] != null) {
+          prevReceived = double.tryParse(data['advance_received'].toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        }
+        final prevLinkPaid = double.tryParse(data['razorpay_link_paid_amount']?.toString() ?? '') ??
+            (existingPayId.startsWith('pay_') ? prevReceived : 0.0);
+
+        final linkTotalPaid = link.amountPaid > 0 ? link.amountPaid : link.amount;
+
+        // Idempotency: skip if link already processed for this paid amount
+        if (existingPayId == link.id.toString() && linkTotalPaid <= prevLinkPaid) {
+          return false;
+        }
+        if (existingPayId.startsWith('pay_') && prevReceived >= linkTotalPaid) {
           return false;
         }
 
-        final paidAmt = link.amountPaid > 0 ? link.amountPaid : link.amount;
+        final deltaPaid = (linkTotalPaid - prevLinkPaid) > 0 ? (linkTotalPaid - prevLinkPaid) : linkTotalPaid;
+        if (deltaPaid <= 0) return false;
+
         await markBillingAsPaidFromRazorpay(
           billing: billing,
-          paidAmount: paidAmt,
+          paidAmount: deltaPaid,
+          linkTotalPaid: linkTotalPaid,
           paymentId: link.id,
           paymentMode: 'Razorpay Payment Link',
         );
@@ -730,6 +750,7 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
   Future<void> markBillingAsPaidFromRazorpay({
     required Billing billing,
     required double paidAmount,
+    double? linkTotalPaid,
     String? paymentId,
     String? paymentMode = 'Razorpay Online',
   }) async {
@@ -755,10 +776,18 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
     data['marked_paid_by'] = paymentMode ?? 'Razorpay Auto-Sync';
     data['balance_due'] = isFullyPaid ? '0/-' : '${remainingBalance.toStringAsFixed(0)}/-';
     data['advance_received'] = totalReceived.toStringAsFixed(0);
+    if (linkTotalPaid != null) {
+      data['razorpay_link_paid_amount'] = linkTotalPaid;
+    }
     if (paymentId != null) {
       data['razorpay_payment_id'] = paymentId;
     }
     data['razorpay_paid_at'] = DateTime.now().toIso8601String();
+
+    final shouldSendReceipt = !(paymentId != null && data['receipt_sent_for'] == paymentId);
+    if (shouldSendReceipt && paymentId != null) {
+      data['receipt_sent_for'] = paymentId;
+    }
 
     final model = Billings(
       id: billing.id.toString(),
@@ -770,6 +799,7 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
       category: billing.category,
       authorities: billing.authorities,
       status: isFullyPaid ? 'Received' : 'Part Payment',
+      created_at: billing.createdAt,
       data: jsonEncode(data),
     );
 
@@ -802,11 +832,10 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
     } catch (_) {}
 
     // 3. Automatically generate and dispatch official receipt via WhatsApp & Email (once per payment)
-    if (paymentId != null && data['receipt_sent_for'] == paymentId) {
+    if (!shouldSendReceipt) {
       safePrint('Notice: Receipt already dispatched for payment $paymentId on ${billing.invoiceNo}. Skipping duplicate.');
     } else {
       try {
-        data['receipt_sent_for'] = paymentId;
         await ReceiptService().sendReceiptAutomatically(
           billing: updatedBilling,
           paidAmount: paidAmount,
@@ -827,27 +856,37 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
     String? paymentId,
     String? paymentMode,
     String? recorderName,
+    bool updateLinkedDeal = true,
   }) async {
     try {
       double totalAmount = double.tryParse(billing.amount?.replaceAll(RegExp(r'[^0-9.]'), '') ?? '0') ?? 0;
-      String paymentType = (paidAmount >= totalAmount && totalAmount > 0) ? 'Full Payment' : 'Part Payment';
+      double totalReceived = double.tryParse(billing.data?['advance_received']?.toString().replaceAll(RegExp(r'[^0-9.]'), '') ?? '') ?? paidAmount;
+      if (totalReceived < paidAmount) totalReceived = paidAmount;
+      bool isNowFullyPaid = totalAmount > 0 && totalReceived >= totalAmount;
+      String paymentType = isNowFullyPaid ? 'Full Payment' : 'Part Payment';
       final targetTitle = '${billing.type ?? 'Invoice'} Payment ($paymentType) - ${billing.invoiceNo ?? ''}';
 
-      // Duplicate guard: check if an accounting entry already exists for this invoice and payment ID
-      try {
-        final req = ModelQueries.list(CompanyBills.classType, limit: 10000);
-        final res = await Amplify.API.query(request: req).response;
-        final existingBills = (res.data?.items ?? []).whereType<CompanyBills>().toList();
-        final alreadyLogged = existingBills.any((eb) =>
-          (eb.title == targetTitle || (eb.title != null && billing.invoiceNo != null && eb.title!.contains(billing.invoiceNo!))) &&
-          (paymentId == null || (eb.description != null && eb.description!.contains(paymentId)))
-        );
-        if (alreadyLogged) {
-          safePrint('Notice: Accounting entry for ${billing.invoiceNo} ($paymentId) already exists in CompanyBills. Skipping duplicate.');
-          return;
+      // Duplicate guard: only skip if exact Razorpay paymentId already exists in CompanyBills
+      if (paymentId != null && paymentId.isNotEmpty) {
+        try {
+          final existingBills = <CompanyBills>[];
+          GraphQLRequest<PaginatedResult<CompanyBills>>? req = ModelQueries.list(CompanyBills.classType, limit: 10000);
+          while (req != null) {
+            final res = await Amplify.API.query(request: req).response;
+            existingBills.addAll((res.data?.items ?? []).whereType<CompanyBills>());
+            req = (res.data?.hasNextResult == true) ? res.data!.requestForNextResult : null;
+          }
+          final alreadyLogged = existingBills.any((eb) =>
+            (eb.description != null && eb.description!.contains(paymentId)) &&
+            (eb.title == targetTitle || (billing.invoiceNo != null && eb.title != null && eb.title!.endsWith(' - ${billing.invoiceNo!}')))
+          );
+          if (alreadyLogged) {
+            safePrint('Notice: Accounting entry for ${billing.invoiceNo} ($paymentId) already exists in CompanyBills. Skipping duplicate.');
+            return;
+          }
+        } catch (err) {
+          safePrint('Notice: Non-fatal error while checking existing CompanyBills: $err');
         }
-      } catch (err) {
-        safePrint('Notice: Non-fatal error while checking existing CompanyBills: $err');
       }
 
       String creatorName = recorderName ?? 'Razorpay Auto-Sync';
@@ -874,42 +913,53 @@ b.invoice_no!.toLowerCase().startsWith(prefix.toLowerCase())).toList();
       safePrint('✅ Successfully logged payment of ₹$paidAmount for ${billing.invoiceNo} into CompanyBills (Expense/Accounts Register)');
 
       // If linked to a Work File / Deal, update the Deal's payment received
-      try {
-        final workfileId = billing.data?['workfile_id']?.toString();
-        Deals? linkedDeal;
+      if (updateLinkedDeal) {
+        try {
+          final workfileId = billing.data?['workfile_id']?.toString();
+          Deals? linkedDeal;
 
-        if (workfileId != null && workfileId.isNotEmpty) {
-          try {
-            final dealReq = ModelQueries.get(Deals.classType, DealsModelIdentifier(id: workfileId));
-            final dealRes = await Amplify.API.query(request: dealReq).response;
-            linkedDeal = dealRes.data;
-          } catch (_) {}
-        }
-
-        if (linkedDeal == null && billing.id != null) {
-          try {
-            final bIdInt = int.tryParse(billing.id.toString());
-            if (bIdInt != null) {
-              final dealReq = ModelQueries.list(Deals.classType, where: Deals.BILLING_ID.eq(bIdInt), limit: 1);
+          if (workfileId != null && workfileId.isNotEmpty) {
+            try {
+              final dealReq = ModelQueries.get(Deals.classType, DealsModelIdentifier(id: workfileId));
               final dealRes = await Amplify.API.query(request: dealReq).response;
-              if (dealRes.data?.items.isNotEmpty == true) {
-                linkedDeal = dealRes.data!.items.first;
-              }
+              linkedDeal = dealRes.data;
+            } catch (_) {}
+            if (linkedDeal == null) {
+              try {
+                final listReq = ModelQueries.list(Deals.classType, where: Deals.ID.eq(workfileId), limit: 1);
+                final listRes = await Amplify.API.query(request: listReq).response;
+                if (listRes.data?.items.isNotEmpty == true) {
+                  linkedDeal = listRes.data!.items.first;
+                }
+              } catch (_) {}
             }
-          } catch (_) {}
-        }
+          }
 
-        if (linkedDeal != null) {
-          final curRec = linkedDeal.payment_received ?? 0;
-          final updatedDeal = linkedDeal.copyWith(
-            payment_received: curRec + paidAmount,
-            payment_type: paymentType,
-          );
-          await BackupAwareApi().update(updatedDeal);
-          safePrint('✅ Successfully updated linked Deal ${linkedDeal.id}: payment_received = ${curRec + paidAmount}');
+          if (linkedDeal == null && billing.id != null) {
+            try {
+              final bIdInt = int.tryParse(billing.id.toString());
+              if (bIdInt != null) {
+                final dealReq = ModelQueries.list(Deals.classType, where: Deals.BILLING_ID.eq(bIdInt), limit: 1);
+                final dealRes = await Amplify.API.query(request: dealReq).response;
+                if (dealRes.data?.items.isNotEmpty == true) {
+                  linkedDeal = dealRes.data!.items.first;
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (linkedDeal != null) {
+            final curRec = linkedDeal.payment_received ?? 0;
+            final updatedDeal = linkedDeal.copyWith(
+              payment_received: curRec + paidAmount,
+              payment_type: paymentType,
+            );
+            await BackupAwareApi().update(updatedDeal);
+            safePrint('✅ Successfully updated linked Deal ${linkedDeal.id}: payment_received = ${curRec + paidAmount}');
+          }
+        } catch (dealErr) {
+          safePrint('Notice: Non-fatal error updating linked deal: $dealErr');
         }
-      } catch (dealErr) {
-        safePrint('Notice: Non-fatal error updating linked deal: $dealErr');
       }
     } catch (e) {
       safePrint('Failed to log accounting entry for payment: $e');

@@ -279,9 +279,38 @@ class _MonitorScreenState extends State<MonitorScreen> {
         debugPrint('Supabase logs fetch error: $e');
       }
 
-      // 3. Convert to unified list and deduplicate
+      // 3. Convert to unified list and deduplicate (Amplify uses UUIDs while Supabase uses BIGSERIAL IDs)
       final List<Map<String, dynamic>> unifiedLogs = [];
       final Set<String> seenIds = {};
+
+      bool isMirroredDuplicate({
+        required String action,
+        required String details,
+        required String targetId,
+        required String resolvedName,
+        required String? timestampStr,
+      }) {
+        final actNorm = action.trim().toUpperCase();
+        final detNorm = details.trim().toLowerCase();
+        final tgtNorm = targetId.trim().toLowerCase();
+        final nameNorm = resolvedName.trim().toLowerCase();
+        final dt = parseToIST(timestampStr);
+
+        for (final existing in unifiedLogs) {
+          if ((existing['action'] ?? '').toString().trim().toUpperCase() != actNorm) continue;
+
+          final existingDt = parseToIST(existing['created_at']?.toString());
+          if (dt.difference(existingDt).inSeconds.abs() > 10) continue;
+
+          final exDet = (existing['details'] ?? '').toString().trim().toLowerCase();
+          final exTgt = (existing['target_id'] ?? '').toString().trim().toLowerCase();
+          final exName = (existing['user_name'] ?? '').toString().trim().toLowerCase();
+
+          if (detNorm.isNotEmpty && detNorm == exDet) return true;
+          if (tgtNorm.isNotEmpty && tgtNorm == exTgt && nameNorm == exName) return true;
+        }
+        return false;
+      }
 
       for (var l in amplifyLogs) {
         final id = l.id;
@@ -309,13 +338,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
       for (var s in supabaseLogs) {
         final id = s['id']?.toString() ?? '';
         if (id.isNotEmpty && seenIds.contains(id)) continue;
-        if (id.isNotEmpty) seenIds.add(id);
 
         final int? uid = s['user_id'] is int ? s['user_id'] : int.tryParse(s['user_id']?.toString() ?? '');
         final displayTime = s['created_at']?.toString() ?? s['timestamp']?.toString();
         final details = s['details']?.toString() ?? '';
         final username = s['username']?.toString();
         final targetId = s['target_id']?.toString();
+        final action = s['action']?.toString() ?? '';
         final resolvedName = _resolveStaffName(
           userId: uid,
           details: details,
@@ -323,10 +352,23 @@ class _MonitorScreenState extends State<MonitorScreen> {
           targetId: targetId,
         );
 
+        if (isMirroredDuplicate(
+          action: action,
+          details: details,
+          targetId: targetId ?? '',
+          resolvedName: resolvedName,
+          timestampStr: displayTime,
+        )) {
+          if (id.isNotEmpty) seenIds.add(id);
+          continue;
+        }
+
+        if (id.isNotEmpty) seenIds.add(id);
+
         unifiedLogs.add({
           'id': id,
           'user_id': uid,
-          'action': s['action']?.toString() ?? '',
+          'action': action,
           'target_type': s['target_type']?.toString() ?? '',
           'target_id': targetId ?? '',
           'details': details,

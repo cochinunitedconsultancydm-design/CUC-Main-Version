@@ -1,5 +1,7 @@
 import 'package:amplify_api/amplify_api.dart';
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:amplify_flutter/amplify_flutter.dart';
 import '../models/ModelProvider.dart';
@@ -33,7 +35,9 @@ class TimeTrackingService with WindowListener {
     _status = 'Active';
     _lastActivityTime = DateTime.now();
 
-    windowManager.addListener(this);
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      windowManager.addListener(this);
+    }
 
     // Tick every second to accumulate time
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -52,7 +56,9 @@ class TimeTrackingService with WindowListener {
     _isTracking = false;
     _tickTimer?.cancel();
     _syncTimer?.cancel();
-    windowManager.removeListener(this);
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      windowManager.removeListener(this);
+    }
     
     if (_currentSessionId != null) {
       _status = 'Offline';
@@ -108,6 +114,10 @@ class TimeTrackingService with WindowListener {
     try {
       final req = ModelQueries.list(UserSessions.classType, where: UserSessions.ID.eq(_currentSessionId.toString()), limit: 1);
       final res = await Amplify.API.query(request: req).response;
+      if (res.hasErrors) {
+        debugPrint('Error querying session for sync: ${res.errors}');
+        return;
+      }
       if (res.data?.items.isNotEmpty == true) {
         final session = res.data!.items.first!;
         var updated = session.copyWith(
@@ -144,8 +154,6 @@ class TimeTrackingService with WindowListener {
 
   @override
   void onWindowClose() async {
-    if (!_isTracking) return;
-    _status = 'Offline';
-    await syncToDatabase(isLogout: true);
+    // Window close logout and session closing are handled by MyAppState.onWindowClose.
   }
 }

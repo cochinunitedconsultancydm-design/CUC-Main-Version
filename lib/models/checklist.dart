@@ -76,7 +76,7 @@ class Checklist {
     }
 
     final regExp = RegExp(
-      r'\[CONNECTED_WORK\]\s*\n\s*DealId:\s*(\d+)\s*\n\s*DealName:\s*(.*?)$',
+      r'\[CONNECTED_WORK\]\s*\n\s*DealId:\s*([^\r\n]+)\s*\n\s*DealName:\s*(.*?)$',
       multiLine: true,
       caseSensitive: false,
     );

@@ -18,11 +18,15 @@ class AuthService {
   static const String _sessionIdKey = 'session_id';
   static const String _userIdKey = 'current_user_id';
 
+  static bool _isLoggingIn = false;
+
   String? lastLoginError;
 
   final SecurityService _security = SecurityService();
 
   Future<bool> login(String username, String password) async {
+    if (_isLoggingIn) return false;
+    _isLoggingIn = true;
     lastLoginError = null;
     try {
       final lockMessage = _security.checkRateLimit(username);
@@ -221,8 +225,7 @@ class AuthService {
           is_active: true,
           status: 'Active',
         );
-        final sessionReq = ModelMutations.create(session);
-        final sessionRes = await Amplify.API.mutate(request: sessionReq).response;
+        final sessionRes = await BackupAwareApi().create(session);
         sessionId = sessionRes.data?.id;
       } catch (e) {
         debugPrint('Session recording failed: $e');
@@ -238,7 +241,11 @@ class AuthService {
 
       if (sessionId != null) {
         await prefs.setString('${_sessionIdKey}_str', sessionId);
-        TimeTrackingService.instance.startTracking(sessionId);
+        try {
+          TimeTrackingService.instance.startTracking(sessionId);
+        } catch (e) {
+          debugPrint('TimeTracking start note: $e');
+        }
       }
 
       await prefs.setString('${_userIdKey}_str', res.id);
@@ -255,6 +262,8 @@ class AuthService {
     } catch (e) {
       debugPrint('Login error: $e');
       _security.recordFailedAttempt(username);
+    } finally {
+      _isLoggingIn = false;
     }
     return false;
   }
@@ -362,6 +371,7 @@ class AuthService {
 
       // Store client ID in the user ID key so that isLoggedIn logic can find it
       await prefs.setString('${_userIdKey}_str', client.id);
+      await prefs.remove(_userIdKey);
 
       await LoggingService().logAction(
         action: 'CLIENT_LOGIN',
@@ -492,14 +502,15 @@ class AuthService {
             ClientsModelIdentifier(id: userIdStr)
           );
           final response = await Amplify.API.query(request: request).response;
-          final client = response.data;
-          
-          if (client != null) {
-            await prefs.setString(_roleKey, 'client');
-          } else {
-            debugPrint('Security: Client not found in database. Forcing logout.');
-            await logout();
-            return false;
+          if (!response.hasErrors) {
+            final client = response.data;
+            if (client != null) {
+              await prefs.setString(_roleKey, 'client');
+            } else {
+              debugPrint('Security: Client not found in database. Forcing logout.');
+              await logout();
+              return false;
+            }
           }
         } else {
           final request = ModelQueries.get(
@@ -507,14 +518,15 @@ class AuthService {
             UsersModelIdentifier(id: userIdStr)
           );
           final response = await Amplify.API.query(request: request).response;
-          final user = response.data;
-          
-          if (user != null) {
-            await prefs.setString(_roleKey, user.role ?? 'staff');
-          } else {
-            debugPrint('Security: User not found in database. Forcing logout.');
-            await logout();
-            return false;
+          if (!response.hasErrors) {
+            final user = response.data;
+            if (user != null) {
+              await prefs.setString(_roleKey, user.role ?? 'staff');
+            } else {
+              debugPrint('Security: User not found in database. Forcing logout.');
+              await logout();
+              return false;
+            }
           }
         }
       }

@@ -54,7 +54,11 @@ class DailyAttendanceRecord {
     if (diff.isNegative) return null;
 
     // Filter out dangling sessions closed days later (exceeding 16 hours or across different dates)
-    if (diff.inHours > 16 || (checkOutTime != null && checkOutTime!.day != checkInTime!.day)) {
+    if (diff.inHours > 16 ||
+        (checkOutTime != null &&
+            (checkOutTime!.year != checkInTime!.year ||
+                checkOutTime!.month != checkInTime!.month ||
+                checkOutTime!.day != checkInTime!.day))) {
       return null;
     }
 
@@ -142,7 +146,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       }
     });
 
-    _loadManualOverrides();
     _loadData();
   }
 
@@ -492,6 +495,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     if (!mounted) return;
     setState(() => _isLoading = true);
     try {
+      await _loadManualOverrides();
       // 1. Load user ID mappings from Supabase
       _usernameToIdMap = await SupabaseBackupService().getUsernameToIdMap();
 
@@ -1230,7 +1234,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         if (inTime != null) {
           // Invalidate dangling checkout across multiple days, > 16 hours, or before inTime
           if (record.checkOutTime != null) {
-            if (record.checkOutTime!.day != inTime.day ||
+            if (record.checkOutTime!.year != inTime.year ||
+                record.checkOutTime!.month != inTime.month ||
+                record.checkOutTime!.day != inTime.day ||
                 record.checkOutTime!.difference(inTime).inHours > 16 ||
                 record.checkOutTime!.isBefore(inTime)) {
               record.checkOutTime = null;

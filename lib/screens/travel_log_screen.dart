@@ -4,6 +4,7 @@ import 'package:amplify_flutter/amplify_flutter.dart';
 import '../models/ModelProvider.dart';
 import 'package:intl/intl.dart';
 import '../theme.dart';
+import '../services/supabase_backup_service.dart';
 
 class TravelLogScreen extends StatefulWidget {
   const TravelLogScreen({super.key});
@@ -35,11 +36,22 @@ class _TravelLogScreenState extends State<TravelLogScreen> {
         return dateB.compareTo(dateA);
       });
       
-      // Also fetch users to join
-      final uReq = ModelQueries.list(Users.classType, limit: 10000);
+      // Also fetch users to join (map both UUIDs and Supabase integer user IDs)
+      final sbUserMap = await SupabaseBackupService().getUsernameToIdMap();
+      final uReq = ModelQueries.list(Users.classType, limit: 10000, authorizationMode: APIAuthorizationType.userPools);
       final uRes = await Amplify.API.query(request: uReq).response;
-      final users = (uRes.data?.items ?? []).whereType<Users>().toList() ?? [];
-      final userMap = {for (var u in users) u.id.toString(): u};
+      final users = (uRes.data?.items ?? []).whereType<Users>().toList();
+      final Map<String, Users> userMap = {};
+      for (var u in users) {
+        userMap[u.id.toString()] = u;
+        final uname = (u.username ?? '').toLowerCase().trim();
+        final email = (u.email ?? '').toLowerCase().trim();
+        final name = (u.name ?? '').toLowerCase().trim();
+        final intId = sbUserMap[uname] ?? sbUserMap[email] ?? sbUserMap[name];
+        if (intId != null) {
+          userMap[intId.toString()] = u;
+        }
+      }
 
       if (mounted) {
         setState(() {

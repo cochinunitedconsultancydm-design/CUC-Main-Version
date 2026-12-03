@@ -56,7 +56,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> with SingleTickerProv
   final _formKey = GlobalKey<FormState>();
   List<_TaskDraft> _taskDrafts = [_TaskDraft()];
   List<Map<String, dynamic>> _selectedStaff = [];
-  int? _selectedDealId;
+  dynamic _selectedDealId;
   TextEditingController? _staffTextController;
   Checklist? _editingChecklist;
   String? _selectedStaffSort;

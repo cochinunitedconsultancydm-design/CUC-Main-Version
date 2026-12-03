@@ -345,17 +345,30 @@ async function autoUpdateBillOnPayment({ orderId, paymentId, invoiceNo, billingI
     const supabaseKey = process.env.SUPABASE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ6eHRnaXFqZ2ZvamJsZXpkdWJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU3OTMxMzIsImV4cCI6MjA4MTM2OTEzMn0.E8IKI5PvnW9WoEX4EcXvcSVk0b74LGrrQhNhFX99Dxo';
 
     let filter = '';
-    if (billingId) filter = `id=eq.${billingId}`;
-    else if (invoiceNo) filter = `invoice_no=eq.${encodeURIComponent(invoiceNo)}`;
+    if (billingId && /^\d+$/.test(String(billingId))) {
+      filter = `id=eq.${billingId}`;
+    } else if (invoiceNo) {
+      filter = `invoice_no=eq.${encodeURIComponent(invoiceNo)}`;
+    }
 
     if (filter) {
-      const getRes = await fetch(`${supabaseUrl}/rest/v1/billings?${filter}&select=*`, {
+      let getRes = await fetch(`${supabaseUrl}/rest/v1/billings?${filter}&select=*`, {
         headers: {
           'apikey': supabaseKey,
           'Authorization': `Bearer ${supabaseKey}`
         }
       });
-      const rows = await getRes.json();
+      let rows = await getRes.json();
+      if ((!Array.isArray(rows) || rows.length === 0) && invoiceNo && !filter.startsWith('invoice_no=')) {
+        filter = `invoice_no=eq.${encodeURIComponent(invoiceNo)}`;
+        getRes = await fetch(`${supabaseUrl}/rest/v1/billings?${filter}&select=*`, {
+          headers: {
+            'apikey': supabaseKey,
+            'Authorization': `Bearer ${supabaseKey}`
+          }
+        });
+        rows = await getRes.json();
+      }
       if (Array.isArray(rows) && rows.length > 0) {
         const bill = rows[0];
         let billData = {};
@@ -371,7 +384,11 @@ async function autoUpdateBillOnPayment({ orderId, paymentId, invoiceNo, billingI
 
         const totalBillAmount = parseFloat(String(bill.amount || '0').replace(/[^0-9.]/g, '')) || 0;
         const prevReceived = parseFloat(String(billData.advance_received || '0').replace(/[^0-9.]/g, '')) || 0;
-        const newTotalReceived = prevReceived + (amount || totalBillAmount);
+        const paidNow = (amount !== undefined && amount !== null && Number(amount) > 0) ? Number(amount) : totalBillAmount;
+        let newTotalReceived = prevReceived + paidNow;
+        if (totalBillAmount > 0 && newTotalReceived > totalBillAmount) {
+          newTotalReceived = totalBillAmount;
+        }
         const balanceRemaining = Math.max(0, totalBillAmount - newTotalReceived);
         const isFullyPaid = balanceRemaining <= 0 || (totalBillAmount > 0 && newTotalReceived >= totalBillAmount);
 
@@ -382,7 +399,7 @@ async function autoUpdateBillOnPayment({ orderId, paymentId, invoiceNo, billingI
         billData.balance_due = isFullyPaid ? '0/-' : `${balanceRemaining}/-`;
         billData.advance_received = String(newTotalReceived);
 
-        await fetch(`${supabaseUrl}/rest/v1/billings?${filter}`, {
+        const patchRes = await fetch(`${supabaseUrl}/rest/v1/billings?${filter}`, {
           method: 'PATCH',
           headers: {
             'apikey': supabaseKey,
@@ -392,10 +409,15 @@ async function autoUpdateBillOnPayment({ orderId, paymentId, invoiceNo, billingI
           },
           body: JSON.stringify({
             status: isFullyPaid ? 'Received' : 'Part Payment',
-            data: billData
+            data: JSON.stringify(billData)
           })
         });
-        console.log(`[Auto-Sync] Supabase billing ${invoiceNo || billingId} updated to ${isFullyPaid ? 'Received' : 'Part Payment'}.`);
+        if (!patchRes.ok) {
+          const errTxt = await patchRes.text();
+          console.error(`[Auto-Sync] Supabase PATCH failed (${patchRes.status}): ${errTxt}`);
+        } else {
+          console.log(`[Auto-Sync] Supabase billing ${invoiceNo || billingId} updated to ${isFullyPaid ? 'Received' : 'Part Payment'}.`);
+        }
 
         // Automatically log into Supabase company_bills (Company Accounts/Expense Register)
         try {
@@ -456,7 +478,11 @@ app.post(['/api/webhook', '/webhook/razorpay', '/api/razorpay-webhook'], async (
   // Validate Razorpay webhook HMAC signature if secret is configured
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
   const signature = req.headers['x-razorpay-signature'];
-  if (webhookSecret && signature) {
+  if (webhookSecret) {
+    if (!signature) {
+      console.warn('[Razorpay Webhook] Rejected: Missing x-razorpay-signature header.');
+      return res.status(401).json({ error: 'Missing webhook signature' });
+    }
     const rawBody = req.rawBody || JSON.stringify(req.body);
     const expectedSig = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
     try {
@@ -475,7 +501,9 @@ app.post(['/api/webhook', '/webhook/razorpay', '/api/razorpay-webhook'], async (
   if (event === 'payment.captured' || event === 'payment_link.paid' || event === 'order.paid') {
     const payment = req.body.payload?.payment?.entity;
     const paymentLink = req.body.payload?.payment_link?.entity;
-    const notes = payment?.notes || paymentLink?.notes || {};
+    const paymentNotes = payment?.notes && Object.keys(payment.notes).length > 0 ? payment.notes : null;
+    const linkNotes = paymentLink?.notes && Object.keys(paymentLink.notes).length > 0 ? paymentLink.notes : null;
+    const notes = paymentNotes || linkNotes || {};
 
     const invoiceNo = notes.invoice_no;
     const billingId = notes.billing_id;

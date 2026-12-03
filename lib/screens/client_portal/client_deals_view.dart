@@ -177,8 +177,11 @@ class _ClientDealsViewState extends State<ClientDealsView> {
           path: StoragePath.fromString(path),
         ).result;
         try {
-          final bytes = await File(result.files.single.path!).readAsBytes();
-          SupabaseBackupService().backupFileInBackground(path, bytes);
+          final bytes = result.files.single.bytes ??
+              (result.files.single.path != null ? await File(result.files.single.path!).readAsBytes() : null);
+          if (bytes != null) {
+            SupabaseBackupService().backupFileInBackground(path, bytes);
+          }
         } catch (_) {}
         
         final newDoc = ClientDocuments(
@@ -240,8 +243,8 @@ class _ClientDealsViewState extends State<ClientDealsView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Upload failed: $e'), backgroundColor: Colors.red),
         );
+        setState(() => _isLoading = false);
       }
-      setState(() => _isLoading = false);
     }
   }
 

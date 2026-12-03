@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../utils/safe_json_parse.dart';
 
 class Deal {
@@ -345,7 +346,16 @@ class Deal {
       expenseSpent: double.tryParse(map['expense_spent']?.toString() ?? ''),
       expensesList: map['expenses_list'] is List
           ? map['expenses_list'] as List<dynamic>
-          : null,
+          : (map['expenses_list'] is String && map['expenses_list'].toString().trim().isNotEmpty
+              ? () {
+                  try {
+                    final decoded = jsonDecode(map['expenses_list'].toString());
+                    return decoded is List ? decoded : null;
+                  } catch (_) {
+                    return null;
+                  }
+                }()
+              : null),
       uploadInvoicePath: map['upload_invoice_path'],
       sendToCustomer: map['send_to_customer'],
       registerNo: map['register_no'],

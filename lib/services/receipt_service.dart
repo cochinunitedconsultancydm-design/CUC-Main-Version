@@ -83,23 +83,31 @@ class ReceiptService {
       final s3Key = 'public/receipts/Receipt_${cleanInvoice}_${DateTime.now().millisecondsSinceEpoch}.pdf';
 
       // 1. Upload to Supabase Storage (publicly accessible for WhatsApp attachments & client download)
+      bool supabaseOk = false;
       try {
-        await SupabaseBackupService().backupFile(s3Key, pdfBytes);
+        supabaseOk = await SupabaseBackupService().backupFile(s3Key, pdfBytes);
       } catch (e) {
         debugPrint('Supabase receipt backup notice: $e');
       }
 
       // 2. Upload to Amplify S3
+      String? s3Url;
       try {
         await Amplify.Storage.uploadFile(
           localFile: AWSFile.fromData(pdfBytes),
           path: StoragePath.fromString(s3Key),
         ).result;
+        final urlRes = await Amplify.Storage.getUrl(
+          path: StoragePath.fromString(s3Key),
+        ).result;
+        s3Url = urlRes.url.toString();
       } catch (e) {
         debugPrint('Amplify S3 receipt upload notice: $e');
       }
 
-      final publicUrl = 'https://bzxtgiqjgfojblezdubd.supabase.co/storage/v1/object/public/cuc-backups/$s3Key';
+      final publicUrl = supabaseOk
+          ? 'https://bzxtgiqjgfojblezdubd.supabase.co/storage/v1/object/public/cuc-backups/$s3Key'
+          : s3Url;
       return GeneratedReceiptData(publicUrl: publicUrl, pdfBytes: pdfBytes);
     } catch (e) {
       debugPrint('Error generating/uploading receipt PDF: $e');
@@ -152,7 +160,10 @@ class ReceiptService {
           try {
             dataMap = Map<String, dynamic>.from(jsonDecode(billing.data!));
             if (dataMap['items'] is List) {
-              items = (dataMap['items'] as List).whereType<Map<String, dynamic>>().toList();
+              items = (dataMap['items'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
             }
           } catch (_) {}
         }
@@ -200,11 +211,18 @@ class ReceiptService {
         recipientEmail = (await BillingService().getClientEmail(clientName)) ?? '';
       }
 
-      // 4. Compute amount and words
+      // 4. Compute amount, words, and remaining balance
+      double totalInvoiceAmount = NumberToWords.parseCurrency(totalAmount);
       double effectiveAmount = paidAmount ?? 0;
       if (effectiveAmount <= 0) {
-        effectiveAmount = NumberToWords.parseCurrency(totalAmount);
+        effectiveAmount = totalInvoiceAmount;
       }
+      double balanceDueNum = dataMap['balance_due'] != null
+          ? NumberToWords.parseCurrency(dataMap['balance_due'].toString())
+          : (totalInvoiceAmount - effectiveAmount).clamp(0, double.infinity);
+      final isFullyPaid = balanceDueNum <= 0;
+      final balanceDueFormatted = isFullyPaid ? '0.00 (PAID IN FULL)' : '${NumberToWords.formatIndianCurrency(balanceDueNum)} (PART PAYMENT)';
+
       final amountFormatted = NumberToWords.formatIndianCurrency(effectiveAmount);
       final amountWords = NumberToWords.convert(effectiveAmount.round());
 
@@ -223,9 +241,9 @@ class ReceiptService {
 
       final receiptPdfUrl = receiptData.publicUrl;
 
-      // 6. Update receipt URL in bill data
-      if (receiptPdfUrl != null) {
-        dataMap['receipt_url'] = receiptPdfUrl;
+      // 6. Update receipt URL and idempotency metadata in bill data
+      if (receiptPdfUrl != null || paymentId != null) {
+        if (receiptPdfUrl != null) dataMap['receipt_url'] = receiptPdfUrl;
         dataMap['receipt_sent_at'] = DateTime.now().toIso8601String();
         dataMap['receipt_no'] = 'RCPT-$invoiceNo';
         if (paymentId != null) {
@@ -238,7 +256,7 @@ class ReceiptService {
           if (billId != null) {
             final latestBill = await BillingService().getBillingById(billId.toString());
             final mergedData = latestBill?.data != null ? Map<String, dynamic>.from(latestBill!.data!) : Map<String, dynamic>.from(dataMap);
-            mergedData['receipt_url'] = receiptPdfUrl;
+            if (receiptPdfUrl != null) mergedData['receipt_url'] = receiptPdfUrl;
             mergedData['receipt_sent_at'] = DateTime.now().toIso8601String();
             mergedData['receipt_no'] = 'RCPT-$invoiceNo';
             if (paymentId != null) {
@@ -265,7 +283,7 @@ class ReceiptService {
           "💰 *Amount Received:* ₹$amountFormatted\n"
           "💳 *Payment Mode:* ${paymentMode ?? 'Online / Electronic'}\n"
           "${paymentId != null && paymentId.isNotEmpty ? '🔢 *Txn ID:* $paymentId\n' : ''}"
-          "⚖️ *Balance Due:* ₹0.00 (PAID IN FULL)\n"
+          "⚖️ *Balance Due:* ₹$balanceDueFormatted\n"
           "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
           "${receiptPdfUrl != null ? '📥 *Download Official Receipt (PDF):*\n$receiptPdfUrl\n\n' : ''}"
           "Thank you for choosing Cochin United Consultancy!\n"
@@ -308,32 +326,34 @@ class ReceiptService {
 
       // 9. SEND VIA EMAIL (Gmail SMTP via backend)
       bool emailSent = false;
-      try {
-        final emailPayload = {
-          'to': recipientEmail.isNotEmpty ? recipientEmail : 'cochinunitedconsultancydm@gmail.com',
-          'clientName': clientName,
-          'invoiceNo': invoiceNo,
-          'amount': amountFormatted,
-          'paymentMode': paymentMode ?? 'Razorpay Online',
-          'paymentId': paymentId,
-          'receiptPdfUrl': receiptPdfUrl,
-          if (receiptData.pdfBytes != null) 'pdfBytesBase64': base64Encode(receiptData.pdfBytes!),
-        };
+      if (recipientEmail.isNotEmpty) {
+        try {
+          final emailPayload = {
+            'to': recipientEmail,
+            'clientName': clientName,
+            'invoiceNo': invoiceNo,
+            'amount': amountFormatted,
+            'paymentMode': paymentMode ?? 'Razorpay Online',
+            'paymentId': paymentId,
+            'receiptPdfUrl': receiptPdfUrl,
+            if (receiptData.pdfBytes != null) 'pdfBytesBase64': base64Encode(receiptData.pdfBytes!),
+          };
 
-        final emailRes = await http.post(
-          Uri.parse('http://localhost:5000/api/send-receipt-email'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(emailPayload),
-        ).timeout(const Duration(seconds: 15));
+          final emailRes = await http.post(
+            Uri.parse('http://localhost:5000/api/send-receipt-email'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(emailPayload),
+          ).timeout(const Duration(seconds: 15));
 
-        if (emailRes.statusCode == 200) {
-          emailSent = true;
-          debugPrint('✅ Receipt email sent successfully to ${emailPayload['to']}');
-        } else {
-          debugPrint('Email API responded with status: ${emailRes.statusCode} - ${emailRes.body}');
+          if (emailRes.statusCode == 200) {
+            emailSent = true;
+            debugPrint('✅ Receipt email sent successfully to $recipientEmail');
+          } else {
+            debugPrint('Email API responded with status: ${emailRes.statusCode} - ${emailRes.body}');
+          }
+        } catch (e) {
+          debugPrint('Notice: Email sending error: $e');
         }
-      } catch (e) {
-        debugPrint('Notice: Email sending error: $e');
       }
 
       final overallSuccess = whatsAppSent || emailSent || receiptPdfUrl != null;

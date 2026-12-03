@@ -48,7 +48,7 @@ class RazorpayPaymentLink {
       shortUrl: json['short_url']?.toString() ?? '',
       status: json['status']?.toString() ?? '',
       amount: ((json['amount'] as num?)?.toDouble() ?? 0.0) / 100.0,
-      amountPaid: ((json['amount_paid'] as num?)?.toDouble() ?? (json['amount'] as num?)?.toDouble() ?? 0.0) / 100.0,
+      amountPaid: ((json['amount_paid'] as num?)?.toDouble() ?? 0.0) / 100.0,
       currency: json['currency']?.toString() ?? 'INR',
     );
   }
@@ -192,8 +192,12 @@ class RazorpayService {
       final data = jsonDecode(response.body);
       return RazorpayOrder.fromJson(data);
     } else {
-      final err = jsonDecode(response.body);
-      throw Exception(err['error'] ?? 'Failed to create order on server');
+      String msg = 'Failed to create order on server (${response.statusCode})';
+      try {
+        final err = jsonDecode(response.body);
+        if (err is Map && err['error'] != null) msg = err['error'].toString();
+      } catch (_) {}
+      throw Exception(msg);
     }
   }
 
@@ -202,6 +206,9 @@ class RazorpayService {
     required String orderId,
     required String paymentId,
     required String signature,
+    String? invoiceNo,
+    String? billingId,
+    double? amount,
   }) async {
     final url = Uri.parse('$_backendBaseUrl/verify-payment');
 
@@ -212,6 +219,9 @@ class RazorpayService {
         'razorpay_order_id': orderId,
         'razorpay_payment_id': paymentId,
         'razorpay_signature': signature,
+        if (invoiceNo != null) 'invoice_no': invoiceNo,
+        if (billingId != null) 'billing_id': billingId,
+        if (amount != null) 'amount': amount,
       }),
     );
 

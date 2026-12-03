@@ -1405,7 +1405,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) {
+      builder: (sheetContext) {
         final statusColor = (item['statusColor'] as Color?) ?? AppTheme.primaryColor;
         final title = item['title'] ?? item['client_name'] ?? 'Quick Action';
         final sub = item['sub'] ?? 'Invoice: ${item['invoice_no'] ?? '-'}';
@@ -1439,38 +1439,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 32),
               if (_selectedCategory == 'Bills to Receive') ...[
                 _actionTile(Icons.check_circle_outline_rounded, 'Mark as Paid', 'Update payment status', Colors.green, onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   _markPaidBilling(Billing.fromMap(billingMap));
                 }),
                 _actionTile(Icons.copy_rounded, 'Duplicate Invoice', 'Create copy with next bill number', Colors.blue, onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   _duplicateBilling(Billing.fromMap(billingMap));
                 }),
                 _actionTile(Icons.edit_note_rounded, 'Edit Invoice', 'Modify billing details', Colors.blue, onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(context, MaterialPageRoute(builder: (c) => InvoiceCreatorPage(
+                  Navigator.pop(sheetContext);
+                  Navigator.push(this.context, MaterialPageRoute(builder: (c) => InvoiceCreatorPage(
                     billing: Billing.fromMap(billingMap),
                     onSaved: (id) {
                       _fetchStats();
-                      Navigator.pop(context);
+                      Navigator.pop(c);
                     },
                   )));
                 }),
                 _actionTile(Icons.delete_outline_rounded, 'Delete Invoice', 'Remove this record', Colors.red, onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   _deleteBilling(Billing.fromMap(billingMap));
                 }),
                 _actionTile(Icons.cancel_outlined, 'Mark as Not Interested', 'Client declined payment', Colors.red, onTap: () {
-                  Navigator.pop(context);
-                  _showReasonDialog(context);
+                  Navigator.pop(sheetContext);
+                  _showReasonDialog(this.context);
                 }),
               ] else ...[
                 _actionTile(Icons.phone_rounded, 'Call Client', 'Direct contact via phone', Colors.green),
                 _actionTile(Icons.message_rounded, 'WhatsApp', 'Send message to client', Colors.green),
                 _actionTile(Icons.history_rounded, 'View History', 'Previous renewals and logs', Colors.blue),
                 _actionTile(Icons.cancel_outlined, 'Mark as Not Interested', 'Client declined renewal', Colors.red, onTap: () {
-                  Navigator.pop(context);
-                  _showReasonDialog(context);
+                  Navigator.pop(sheetContext);
+                  _showReasonDialog(this.context);
                 }),
               ],
               const SizedBox(height: 16),
@@ -1568,7 +1568,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
         d['balance_due'] = updatedBalance > 0 ? NumberToWords.formatIndianCurrency(updatedBalance) : '0/-';
         if (isPaid) d['payment_date'] = DateTime.now().toIso8601String();
 
-        final reqBill = amplify_models.Billings(id: b.id.toString(), status: isPaid ? 'Received' : 'Pending', data: jsonEncode(d));
+        final existingRes = await amplify_core.Amplify.API.query(
+          request: ModelQueries.get(amplify_models.Billings.classType, amplify_models.BillingsModelIdentifier(id: b.id.toString())),
+        ).response;
+        final existingBill = existingRes.data;
+        final reqBill = existingBill != null
+            ? existingBill.copyWith(status: isPaid ? 'Received' : 'Pending', data: jsonEncode(d))
+            : amplify_models.Billings(
+                id: b.id.toString(),
+                client_name: b.clientName,
+                invoice_no: b.invoiceNo,
+                date: b.date,
+                amount: b.amount,
+                type: b.type,
+                category: b.category,
+                authorities: b.authorities,
+                status: isPaid ? 'Received' : 'Pending',
+                created_at: b.createdAt,
+                data: jsonEncode(d),
+              );
         await BackupAwareApi().update(reqBill);
         
         if (b.clientName != null && b.clientName!.isNotEmpty) {
@@ -2096,27 +2114,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   }
                   setState(() => isLoading = true);
                   try {
+                    await amplify_core.Amplify.Auth.updatePassword(
+                      oldPassword: currentController.text,
+                      newPassword: newController.text,
+                    );
+
                     final prefs = await SharedPreferences.getInstance();
-                    final myId = prefs.getInt('current_user_id');
-                    
-                    // Verify current password
-                    final uReq = await amplify_core.Amplify.API.query(request: ModelQueries.get(amplify_models.Users.classType, amplify_models.UsersModelIdentifier(id: myId.toString()))).response;
-                    final userData = uReq.data != null ? {'password': uReq.data!.password} : null;
-                    if (userData == null || userData['password'].toString() != currentController.text) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Incorrect current password')));
-                      setState(() => isLoading = false);
-                      return;
+                    final myIdStr = prefs.getString('current_user_id_str') ?? prefs.getInt('current_user_id')?.toString();
+                    if (myIdStr != null && myIdStr.isNotEmpty) {
+                      final uReq = await amplify_core.Amplify.API.query(
+                        request: ModelQueries.get(amplify_models.Users.classType, amplify_models.UsersModelIdentifier(id: myIdStr)),
+                      ).response;
+                      if (uReq.data != null) {
+                        await BackupAwareApi().update(uReq.data!.copyWith(password: newController.text));
+                      }
                     }
-                    
-                    // Update password
-                    await BackupAwareApi().update(amplify_models.Users(id: myId.toString(), password: newController.text));
-                    
+
                     if (mounted) {
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password updated successfully')));
                     }
                   } catch (e) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                    }
                   }
                   setState(() => isLoading = false);
                 },

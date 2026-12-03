@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../models/ModelProvider.dart';
 import '../theme.dart';
 import '../widgets/premium_app_bar.dart';
+import '../services/supabase_backup_service.dart';
 
 class HrAttendanceChartScreen extends StatefulWidget {
   const HrAttendanceChartScreen({Key? key}) : super(key: key);
@@ -18,6 +19,7 @@ class _HrAttendanceChartScreenState extends State<HrAttendanceChartScreen> {
   List<Users> _staffList = [];
   List<String> _dates = [];
   Map<String, Map<String, StaffAttendance>> _attendanceByDate = {};
+  Map<String, int> _usernameToIdMap = {};
   
   final ScrollController _verticalScrollController = ScrollController();
   final ScrollController _horizontalScrollController = ScrollController();
@@ -37,10 +39,11 @@ class _HrAttendanceChartScreenState extends State<HrAttendanceChartScreen> {
 
   Future<void> _loadChartData() async {
     try {
-      // 1. Get staff
-      final uReq = ModelQueries.list(Users.classType, limit: 10000);
+      // 1. Get staff & username->id map
+      _usernameToIdMap = await SupabaseBackupService().getUsernameToIdMap();
+      final uReq = ModelQueries.list(Users.classType, limit: 10000, authorizationMode: APIAuthorizationType.userPools);
       final uRes = await Amplify.API.query(request: uReq).response;
-      var usersResRaw = (uRes.data?.items ?? []).whereType<Users>().toList() ?? [];
+      var usersResRaw = (uRes.data?.items ?? []).whereType<Users>().toList();
       
       final Map<String, Users> uniqueUsers = {};
       for (var u in usersResRaw) {
@@ -108,6 +111,29 @@ class _HrAttendanceChartScreenState extends State<HrAttendanceChartScreen> {
     } catch (e) {
       debugPrint('Error loading chart data: $e');
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  String _staffAttendanceKey(Users staff) {
+    final uname = (staff.username ?? '').toLowerCase().trim();
+    final email = (staff.email ?? '').toLowerCase().trim();
+    final name = (staff.name ?? '').toLowerCase().trim();
+    final mapped = _usernameToIdMap[uname] ?? _usernameToIdMap[email] ?? _usernameToIdMap[name];
+    if (mapped != null) return mapped.toString();
+    return staff.id.toString();
+  }
+
+  String _formatTimeShort(String? raw) {
+    if (raw == null || raw.isEmpty) return '--';
+    if (raw == 'ABSENT') return 'Absent';
+    try {
+      String clean = raw.trim();
+      if (clean.contains('+00')) clean = clean.split('+')[0];
+      final dt = DateTime.tryParse(clean);
+      if (dt == null) return raw;
+      return DateFormat('hh:mm a').format(dt.isUtc ? dt.toLocal() : dt);
+    } catch (_) {
+      return raw;
     }
   }
 
@@ -213,23 +239,28 @@ class _HrAttendanceChartScreenState extends State<HrAttendanceChartScreen> {
                                             decoration: BoxDecoration(color: Colors.grey.withOpacity(0.1), shape: BoxShape.circle),
                                             child: const Icon(Icons.remove, color: Colors.grey, size: 20),
                                           )
-                                        : _attendanceByDate[date]?.containsKey(staff.id.toString()) == true
-                                            ? Column(
+                                        : (() {
+                                            final lookupKey = _staffAttendanceKey(staff);
+                                            final rec = _attendanceByDate[date]?[lookupKey] ?? _attendanceByDate[date]?[staff.id.toString()];
+                                            if (rec != null && rec.check_in_time != 'ABSENT') {
+                                              return Column(
                                                 mainAxisAlignment: MainAxisAlignment.center,
                                                 children: [
                                                   const Icon(Icons.check_circle_rounded, color: Colors.green, size: 18),
                                                   const SizedBox(height: 2),
                                                   Text(
-                                                    '${_attendanceByDate[date]![staff.id.toString()]!.check_in_time ?? '--'} - ${_attendanceByDate[date]![staff.id.toString()]!.check_out_time ?? '--'}',
+                                                    '${_formatTimeShort(rec.check_in_time)} - ${_formatTimeShort(rec.check_out_time)}',
                                                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green),
                                                   ),
                                                 ],
-                                              )
-                                            : Container(
-                                                padding: const EdgeInsets.all(6),
-                                                decoration: BoxDecoration(color: Colors.red.withOpacity(0.1), shape: BoxShape.circle),
-                                                child: const Icon(Icons.cancel_rounded, color: Colors.red, size: 20),
-                                              ),
+                                              );
+                                            }
+                                            return Container(
+                                              padding: const EdgeInsets.all(6),
+                                              decoration: BoxDecoration(color: Colors.red.withValues(alpha: 0.1), shape: BoxShape.circle),
+                                              child: const Icon(Icons.cancel_rounded, color: Colors.red, size: 20),
+                                            );
+                                          })(),
                                   ),
                                 );
                               })(),

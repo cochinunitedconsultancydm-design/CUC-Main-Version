@@ -755,10 +755,11 @@ class _CompanyBillManagementScreenState extends State<CompanyBillManagementScree
   Widget build(BuildContext context) {
     final start = _startDate ?? DateTime(DateTime.now().year, DateTime.now().month, 1);
     final end = _endDate ?? DateTime(DateTime.now().year, DateTime.now().month + 1, 0, 23, 59, 59);
+    final startDay = DateTime(start.year, start.month, start.day);
+    final endDay = DateTime(end.year, end.month, end.day, 23, 59, 59, 999);
 
     final thisMonthBills = _bills.where((b) {
-      return b.billDate.isAfter(start.subtract(const Duration(days: 1))) && 
-             b.billDate.isBefore(end.add(const Duration(days: 1)));
+      return !b.billDate.isBefore(startDay) && !b.billDate.isAfter(endDay);
     }).toList();
     final monthlyExpenses = thisMonthBills.where((b) => b.amount > 0).fold(0.0, (sum, b) => sum + b.amount);
     final monthlyIncome = thisMonthBills.where((b) => b.amount < 0).fold(0.0, (sum, b) => sum + b.amount.abs());

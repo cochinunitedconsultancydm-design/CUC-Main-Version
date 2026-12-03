@@ -311,6 +311,9 @@ class DealService {
           part_payment_amount: values['part_payment_amount'] != null ? double.tryParse(values['part_payment_amount'].toString()) : null,
           noc_obtained: values['noc_obtained'],
           expenses_list: values['expenses_list'] is List ? jsonEncode(values['expenses_list']) : values['expenses_list']?.toString(),
+          created_at: values['created_at']?.toString() ?? c.created_at,
+          updated_at: values['updated_at']?.toString() ?? DateTime.now().toIso8601String(),
+          closed_at: values['closed_at']?.toString() ?? c.closed_at,
         );
       } else {
         values['id'] = id.toString();
@@ -781,8 +784,12 @@ class DealService {
         final list = entry.value;
         if (list.length > 1) {
           list.sort((a, b) {
+            if (a.isWon && !b.isWon) return -1;
+            if (b.isWon && !a.isWon) return 1;
             final aStage = a.stage.toLowerCase().trim();
             final bStage = b.stage.toLowerCase().trim();
+            if (aStage == 'passed to work' && bStage != 'passed to work') return -1;
+            if (bStage == 'passed to work' && aStage != 'passed to work') return 1;
             if (aStage != 'created' && bStage == 'created') return -1;
             if (bStage != 'created' && aStage == 'created') return 1;
             if (a.postponedDate != null && b.postponedDate == null) return -1;

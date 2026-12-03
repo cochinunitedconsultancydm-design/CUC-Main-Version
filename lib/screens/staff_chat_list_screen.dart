@@ -6,6 +6,7 @@ import 'package:amplify_flutter/amplify_flutter.dart';
 import '../models/ModelProvider.dart' as amplify_models;
 import '../theme.dart';
 import 'chat_screen.dart';
+import '../services/supabase_backup_service.dart';
 
 class StaffChatListScreen extends StatefulWidget {
   const StaffChatListScreen({super.key});
@@ -123,14 +124,30 @@ class _ChatListViewState extends State<_ChatListView> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final myId = prefs.getInt('current_user_id') ?? 1;
-
-      final myIdStr = myId.toString();
+      final myIdStr = prefs.getString('current_user_id_str') ?? myId.toString();
+      final userMap = await SupabaseBackupService().getUsernameToIdMap();
 
       final uReq = ModelQueries.list(amplify_models.Users.classType, limit: 10000);
       final uRes = await Amplify.API.query(request: uReq).response;
-      var usersRes = (uRes.data?.items ?? []).whereType<amplify_models.Users>().toList() ?? [];
-      
-      usersRes = usersRes.where((u) => u.id != myIdStr).toList();
+      var usersRes = (uRes.data?.items ?? []).whereType<amplify_models.Users>().toList();
+
+      int? resolveUserIntId(amplify_models.Users u) {
+        final direct = int.tryParse(u.id);
+        if (direct != null && direct > 0) return direct;
+        final uname = (u.username ?? '').toLowerCase().trim();
+        final email = (u.email ?? '').toLowerCase().trim();
+        final name = (u.name ?? '').toLowerCase().trim();
+        return userMap[uname] ?? userMap[email] ?? userMap[name];
+      }
+
+      usersRes = usersRes.where((u) {
+        final role = (u.role ?? '').toLowerCase().trim();
+        if (role == 'client' || role == 'deleted') return false;
+        final resolvedId = resolveUserIntId(u);
+        if (u.id == myIdStr) return false;
+        if (resolvedId != null && resolvedId == myId) return false;
+        return true;
+      }).toList();
       usersRes.sort((a, b) {
         int r = (a.role ?? '').compareTo(b.role ?? '');
         if (r != 0) return r;
@@ -139,10 +156,11 @@ class _ChatListViewState extends State<_ChatListView> {
       
       final mReq = ModelQueries.list(
         amplify_models.Messages.classType,
-        where: amplify_models.Messages.RECEIVER_ID.eq(myId).and(amplify_models.Messages.IS_READ.eq(false))
-      , limit: 10000);
+        where: amplify_models.Messages.RECEIVER_ID.eq(myId).and(amplify_models.Messages.IS_READ.eq(false)),
+        limit: 10000,
+      );
       final mRes = await Amplify.API.query(request: mReq).response;
-      final unreadRes = (mRes.data?.items ?? []).whereType<amplify_models.Messages>().toList() ?? [];
+      final unreadRes = (mRes.data?.items ?? []).whereType<amplify_models.Messages>().toList();
       
       final Map<String, int> unreadCounts = {};
       for (var msg in unreadRes) {
@@ -154,7 +172,7 @@ class _ChatListViewState extends State<_ChatListView> {
 
       final sReq = ModelQueries.list(amplify_models.UserSessions.classType, limit: 10000);
       final sRes = await Amplify.API.query(request: sReq).response;
-      var sessionsRes = (sRes.data?.items ?? []).whereType<amplify_models.UserSessions>().toList() ?? [];
+      var sessionsRes = (sRes.data?.items ?? []).whereType<amplify_models.UserSessions>().toList();
       
       sessionsRes.sort((a, b) {
         final dateA = a.login_time != null ? DateTime.tryParse(a.login_time!) ?? DateTime(2000) : DateTime(2000);
@@ -164,15 +182,21 @@ class _ChatListViewState extends State<_ChatListView> {
           
       final List<Map<String, dynamic>> staffList = [];
       for (var u in usersRes) {
-        final userSessions = sessionsRes.where((s) => s.user_id?.toString() == u.id.toString()).toList();
+        final intId = resolveUserIntId(u);
+        final keyIdStr = (intId ?? u.id).toString();
+        final userSessions = sessionsRes.where((s) {
+          final sid = s.user_id?.toString();
+          return sid == keyIdStr || sid == u.id.toString();
+        }).toList();
         final session = userSessions.isNotEmpty ? userSessions.first : null;
 
         staffList.add({
-          'id': u.id,
+          'id': intId ?? 0,
+          'raw_id': u.id,
           'name': u.name,
           'username': u.username,
           'role': u.role,
-          'unread_count': unreadCounts[u.id] ?? 0,
+          'unread_count': unreadCounts[keyIdStr] ?? unreadCounts[u.id] ?? 0,
           'is_active': session?.is_active ?? false,
           'status': session?.status ?? 'Offline',
         });
@@ -325,12 +349,17 @@ class _ChatListViewState extends State<_ChatListView> {
                           borderRadius: BorderRadius.circular(16),
                           hoverColor: AppTheme.primaryColor.withValues(alpha: 0.02),
                           onTap: () {
+                            final int? targetIdInt = s['id'] is int ? s['id'] as int : int.tryParse(s['id']?.toString() ?? '');
                             if (widget.onUserSelected != null) {
-                              widget.onUserSelected!(s['id'], s['name']);
-                            } else {
+                              widget.onUserSelected!(targetIdInt ?? s['id'], s['name']);
+                            } else if (targetIdInt != null && targetIdInt > 0) {
                               Navigator.of(context).push(MaterialPageRoute(
-                                builder: (context) => ChatScreen(targetUserId: s['id'], targetUserName: s['name']),
+                                builder: (context) => ChatScreen(targetUserId: targetIdInt, targetUserName: s['name']),
                               )).then((_) => _fetchStaff());
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Cannot open chat: staff numeric ID not found.')),
+                              );
                             }
                           },
                           child: Padding(
@@ -342,7 +371,12 @@ class _ChatListViewState extends State<_ChatListView> {
                                     CircleAvatar(
                                       radius: 24,
                                       backgroundColor: roleColor.withValues(alpha: 0.1),
-                                      child: Text(s['name']?[0] ?? '?', style: TextStyle(color: roleColor, fontWeight: FontWeight.bold, fontSize: 18)),
+                                      child: Text(
+                                        (s['name'] != null && s['name'].toString().isNotEmpty)
+                                            ? s['name'].toString()[0].toUpperCase()
+                                            : '?',
+                                        style: TextStyle(color: roleColor, fontWeight: FontWeight.bold, fontSize: 18),
+                                      ),
                                     ),
                                     Positioned(
                                       right: 0,

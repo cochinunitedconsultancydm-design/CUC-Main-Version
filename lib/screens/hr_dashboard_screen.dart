@@ -41,7 +41,7 @@ class _HRDashboardScreenState extends State<HRDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _cleanupFakeUsers().then((_) => _loadData());
+    _loadData();
     
     // Start realtime notifications
     AuthService().getUserId().then((id) {
@@ -60,9 +60,9 @@ class _HRDashboardScreenState extends State<HRDashboardScreen> {
     try {
       final name = await AuthService().getUserName();
       
-      final uReq = ModelQueries.list(Users.classType, limit: 10000);
+      final uReq = ModelQueries.list(Users.classType, limit: 10000, authorizationMode: APIAuthorizationType.userPools);
       final uRes = await Amplify.API.query(request: uReq).response;
-      var usersResRaw = (uRes.data?.items ?? []).whereType<Users>().toList() ?? [];
+      var usersResRaw = (uRes.data?.items ?? []).whereType<Users>().toList();
       
       final Map<String, Users> uniqueUsers = {};
       for (var u in usersResRaw) {
@@ -133,9 +133,9 @@ class _HRDashboardScreenState extends State<HRDashboardScreen> {
     setState(() => _isLoading = true);
     
     try {
-      final uReq = ModelQueries.list(Users.classType, limit: 10000);
+      final uReq = ModelQueries.list(Users.classType, limit: 10000, authorizationMode: APIAuthorizationType.userPools);
       final uRes = await Amplify.API.query(request: uReq).response;
-      var usersResRaw = (uRes.data?.items ?? []).whereType<Users>().toList() ?? [];
+      var usersResRaw = (uRes.data?.items ?? []).whereType<Users>().toList();
       
       final Map<String, Users> uniqueUsers = {};
       final List<Users> toDelete = [];

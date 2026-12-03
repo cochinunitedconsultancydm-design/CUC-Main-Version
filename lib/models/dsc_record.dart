@@ -1,5 +1,5 @@
 class DscRecord {
-  final int? id;
+  final dynamic id;
   final String? clientName;
   final String? emailId;
   final String? phoneNo;

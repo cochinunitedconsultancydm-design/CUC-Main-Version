@@ -101,7 +101,23 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
           _overallLogs = [...amplifyLogs];
           final existingIds = amplifyLogs.map((l) => l.id).toSet();
           for (var legLog in legacyLogs) {
-            if (!existingIds.contains(legLog.id)) {
+            if (existingIds.contains(legLog.id)) continue;
+
+            final legAct = (legLog.action ?? '').trim().toUpperCase();
+            final legDet = (legLog.details ?? '').trim().toLowerCase();
+            final legDt = DateTime.tryParse((legLog.created_at ?? '').replaceAll('+00:00', '').replaceAll('Z', ''));
+
+            final isMirrored = amplifyLogs.any((a) {
+              if ((a.action ?? '').trim().toUpperCase() != legAct) return false;
+              if ((a.details ?? '').trim().toLowerCase() != legDet) return false;
+              if (legDt == null) return false;
+              final aTimeStr = a.created_at ?? a.createdAt?.getDateTimeInUtc().add(const Duration(hours: 5, minutes: 30)).toIso8601String() ?? '';
+              final aDt = DateTime.tryParse(aTimeStr.replaceAll('+00:00', '').replaceAll('Z', ''));
+              if (aDt == null) return false;
+              return legDt.difference(aDt).inSeconds.abs() <= 10;
+            });
+
+            if (!isMirrored) {
               _overallLogs.add(legLog);
             }
           }

@@ -30,18 +30,30 @@ class _ClientBillingViewState extends State<ClientBillingView> {
     try {
       final clientName = await AuthService().getUserName();
       if (clientName != null) {
-        final request = ModelQueries.list(
+        final List<Billings> fetched = [];
+        GraphQLRequest<PaginatedResult<Billings>>? request = ModelQueries.list(
           Billings.classType,
           where: Billings.CLIENT_NAME.eq(clientName),
-         limit: 10000);
-        final response = await Amplify.API.query(request: request).response;
+          limit: 10000,
+        );
+        while (request != null) {
+          final response = await Amplify.API.query(request: request).response;
+          fetched.addAll((response.data?.items ?? []).whereType<Billings>());
+          request = (response.data?.hasNextResult == true) ? response.data!.requestForNextResult : null;
+        }
+        if (!mounted) return;
         setState(() {
-          _bills = (response.data?.items ?? []).whereType<Billings>().toList() ?? [];
+          _bills = fetched.where((b) {
+            final typeUpper = (b.type ?? '').toUpperCase();
+            if (typeUpper == 'QUOTATION') return false;
+            return b.status != 'Received';
+          }).toList();
         });
       }
     } catch (e) {
       debugPrint('Error fetching client bills: $e');
     }
+    if (!mounted) return;
     setState(() => _isLoading = false);
   }
 
@@ -73,6 +85,8 @@ class _ClientBillingViewState extends State<ClientBillingView> {
         advanceReceived: map['advance_received']?.toString() ?? '',
         grandTotal: map['grand_total']?.toString() ?? '',
         balanceDue: map['balance_due']?.toString() ?? '',
+        discount: map['discount']?.toString() ?? '',
+        customTo: map['custom_to']?.toString() ?? '',
         quotationTerms: terms.isEmpty ? null : terms,
       );
     } catch (e) {
@@ -181,7 +195,8 @@ class _ClientBillingViewState extends State<ClientBillingView> {
                           const SizedBox(height: 16),
                           Builder(
                             builder: (context) {
-                              final paymentLink = _parseData(bill.data, 'payment_link_url');
+                              final rzpLink = _parseData(bill.data, 'razorpay_payment_link');
+                              final paymentLink = rzpLink.isNotEmpty ? rzpLink : _parseData(bill.data, 'payment_link_url');
                               final canPay = paymentLink.isNotEmpty && bill.status != 'Received';
 
                               return Row(

@@ -31,7 +31,7 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
   static final DateTime nov1Cutoff = FiscalYearService.nov1Cutoff;
   String _selectedPeriod = FiscalYearService.currentPeriod.value; // Starts fresh from Nov 1, 2026
   
-  late TabController _tabController;
+  TabController? _tabController;
   
   bool _isLoading = true;
   bool _isAdmin = false;
@@ -70,12 +70,21 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 1, vsync: this);
     _selectedPeriod = FiscalYearService.currentPeriod.value;
     FiscalYearService.currentPeriod.addListener(_onPeriodChanged);
     if (widget.initialStatus != null) {
       _statusFilter = widget.initialStatus!;
     }
     _initData();
+  }
+
+  @override
+  void didUpdateWidget(TaskManagementScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialStatus != null && widget.initialStatus != oldWidget.initialStatus) {
+      setState(() => _statusFilter = widget.initialStatus!);
+    }
   }
 
   void _onPeriodChanged() {
@@ -112,11 +121,15 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
     }
     
     if (mounted) {
+      final newLen = canViewAll ? 3 : 1;
+      if (_tabController == null || _tabController!.length != newLen) {
+        _tabController?.dispose();
+        _tabController = TabController(length: newLen, vsync: this);
+      }
       setState(() {
         _isAdmin = isAdmin;
         _canViewAll = canViewAll;
         _currentUserId = userId ?? '0';
-        _tabController = TabController(length: _canViewAll ? 3 : 1, vsync: this);
       });
     }
 
@@ -149,7 +162,7 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
     _createSub?.cancel();
     _updateSub?.cancel();
     _deleteSub?.cancel();
-    _tabController.dispose();
+    _tabController?.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -211,7 +224,9 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
       if (mounted) {
         setState(() {
           _allUsers = users.map((u) {
-            final intId = sbUserMap[u.username] ?? sbUserMap[u.email];
+            final uname = (u.username ?? '').toLowerCase().trim();
+            final email = (u.email ?? '').toLowerCase().trim();
+            final intId = sbUserMap[uname] ?? sbUserMap[email];
             return {
               'id': intId?.toString() ?? u.id,
               'name': u.name,
@@ -766,7 +781,10 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
     final locCtrl = TextEditingController(text: task?.location);
     final clientCtrl = TextEditingController(text: task?.clientName);
     final phoneCtrl = TextEditingController(text: task?.phoneNumber);
-    dynamic assignedTo = task?.assignedTo;
+    String? assignedTo = task?.assignedTo?.toString();
+    if (assignedTo != null && !_allUsers.any((u) => u['id'].toString() == assignedTo)) {
+      assignedTo = null;
+    }
     DateTime? dueDate = task?.dueDate != null ? DateTime.tryParse(task!.dueDate!) : null;
 
     showDialog(
@@ -912,7 +930,7 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
                               Expanded(child: _buildPremiumTextField(phoneCtrl, 'Contact Number', Icons.phone_outlined)),
                               const SizedBox(width: 16),
                               Expanded(
-                                child: DropdownButtonFormField<dynamic>(
+                                child: DropdownButtonFormField<String>(
                                   initialValue: assignedTo,
                                   decoration: InputDecoration(
                                     labelText: 'Assign To',
@@ -923,8 +941,8 @@ class _TaskManagementScreenState extends State<TaskManagementScreen> with Single
                                     enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey.shade200)),
                                     focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppTheme.primaryColor)),
                                   ),
-                                  items: _allUsers.map((u) => DropdownMenuItem<dynamic>(
-                                    value: u['id'],
+                                  items: _allUsers.map((u) => DropdownMenuItem<String>(
+                                    value: u['id'].toString(),
                                     child: Text(u['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w500)),
                                   )).toList(),
                                   onChanged: (v) => setModalState(() => assignedTo = v),

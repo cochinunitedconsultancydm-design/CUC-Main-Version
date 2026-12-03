@@ -1,4 +1,5 @@
 import '../../services/supabase_backup_service.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:amplify_flutter/amplify_flutter.dart';
 import 'package:amplify_api/amplify_api.dart';
@@ -112,32 +113,37 @@ class _ClientDocumentsViewState extends State<ClientDocumentsView> {
       FilePickerResult? result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx'],
+        withData: true,
       );
 
-      if (result != null && result.files.single.path != null) {
+      final picked = (result != null && result.files.isNotEmpty) ? result.files.single : null;
+      final hasBytes = picked?.bytes != null;
+      final hasPath = !kIsWeb && picked?.path != null;
+      if (picked != null && (hasBytes || hasPath)) {
         setState(() => _isLoading = true);
         
-        final filePath = result.files.single.path!;
-        String fileName = result.files.single.name;
+        String fileName = picked.name;
         
         final clientId = await AuthService().getUserIdStr();
         final clientName = await AuthService().getUserName();
         
         if (clientId == null || clientName == null) {
-          setState(() => _isLoading = false);
+          if (mounted) setState(() => _isLoading = false);
           return;
         }
 
         String path = 'public/$clientId/portal_uploads/$fileName';
         
-        final file = File(filePath);
+        final AWSFile localFile = hasBytes
+            ? AWSFile.fromData(picked.bytes!)
+            : AWSFile.fromPath(picked.path!);
         
         await Amplify.Storage.uploadFile(
-          localFile: AWSFile.fromPath(file.path),
+          localFile: localFile,
           path: StoragePath.fromString(path),
         ).result;
         try {
-          final bytes = await File(file.path).readAsBytes();
+          final bytes = hasBytes ? picked.bytes! : await File(picked.path!).readAsBytes();
           SupabaseBackupService().backupFileInBackground(path, bytes);
         } catch (_) {}
         
@@ -168,8 +174,8 @@ class _ClientDocumentsViewState extends State<ClientDocumentsView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Upload failed: $e'), backgroundColor: Colors.redAccent),
         );
+        setState(() => _isLoading = false);
       }
-      setState(() => _isLoading = false);
     }
   }
 

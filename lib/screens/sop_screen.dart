@@ -48,7 +48,7 @@ class _SopScreenState extends State<SopScreen> {
     final isAdmin = await auth.isAdmin();
     final isManager = await auth.isManager();
     final role = (await auth.getUserRole())?.toLowerCase().trim() ?? '';
-    final canManage = isAdmin || isManager || role == 'hr' || role == 'admin' || role == 'manager' || role == 'staff' || role == 'superadmin' || role.isNotEmpty;
+    final canManage = isAdmin || isManager || role == 'hr' || role == 'admin' || role == 'manager' || role == 'superadmin';
     if (mounted) setState(() => _isAdmin = canManage);
   }
 
@@ -672,15 +672,23 @@ class _SopScreenState extends State<SopScreen> {
                                       }
                                     }
 
-                                    final newSop = ServiceContent(
-                                      id: sop?.id ?? UUID.getUUID(),
-                                      service_id: _sopServiceId,
-                                      title: titleController.text.trim(),
-                                      description: descController.text.trim(),
-                                      details: contentController.text.trim(),
-                                      pdf_url: uploadedPdfUrls.isEmpty ? null : jsonEncode(uploadedPdfUrls),
-                                      previous_case_id: selectedCaseIds.isEmpty ? null : jsonEncode(selectedCaseIds),
-                                    );
+                                    final newSop = sop == null
+                                        ? ServiceContent(
+                                            id: UUID.getUUID(),
+                                            service_id: _sopServiceId,
+                                            title: titleController.text.trim(),
+                                            description: descController.text.trim(),
+                                            details: contentController.text.trim(),
+                                            pdf_url: uploadedPdfUrls.isEmpty ? null : jsonEncode(uploadedPdfUrls),
+                                            previous_case_id: selectedCaseIds.isEmpty ? null : jsonEncode(selectedCaseIds),
+                                          )
+                                        : sop.copyWith(
+                                            title: titleController.text.trim(),
+                                            description: descController.text.trim(),
+                                            details: contentController.text.trim(),
+                                            pdf_url: uploadedPdfUrls.isEmpty ? null : jsonEncode(uploadedPdfUrls),
+                                            previous_case_id: selectedCaseIds.isEmpty ? null : jsonEncode(selectedCaseIds),
+                                          );
 
                                     if (sop == null) {
                                       await BackupAwareApi().create(newSop);

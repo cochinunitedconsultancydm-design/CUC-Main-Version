@@ -59,6 +59,8 @@ class BackupAwareApi {
         debugPrint('GraphQL delete errors: ${response.errors}');
         throw Exception(response.errors.map((e) => e.message).join(', '));
       }
+      // Do not delete from Supabase backup if DynamoDB rejected the delete
+      return response;
     }
 
     String modelId = '';
@@ -77,9 +79,9 @@ class BackupAwareApi {
   }
 
   /// Delete a record by ID from DynamoDB and Supabase.
-  Future<GraphQLResponse<T>> deleteById<T extends Model>(ModelType<T> classType, ModelIdentifier<T> id) async {
+  Future<GraphQLResponse<T>> deleteById<T extends Model>(ModelType<T> classType, ModelIdentifier<T> id, {APIAuthorizationType? authorizationMode}) async {
     final response = await Amplify.API
-        .mutate(request: ModelMutations.deleteById(classType, id))
+        .mutate(request: ModelMutations.deleteById(classType, id, authorizationMode: authorizationMode))
         .response;
 
     if (response.hasErrors) {
@@ -90,6 +92,7 @@ class BackupAwareApi {
         debugPrint('GraphQL deleteById errors: ${response.errors}');
         throw Exception(response.errors.map((e) => e.message).join(', '));
       }
+      return response;
     }
 
     if (response.data != null) {

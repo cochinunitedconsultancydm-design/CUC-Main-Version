@@ -35,14 +35,21 @@ class _ClientHelpQueriesViewState extends State<ClientHelpQueriesView> {
         final response = await Amplify.API.query(request: request).response;
         
         if (mounted) {
+          final rawDeals = (response.data?.items ?? []).whereType<Deals>().toList();
           setState(() {
-            _deals = (response.data?.items ?? []).whereType<Deals>().toList() ?? [];
+            _deals = rawDeals.where((d) {
+              final isCrm = (d.pipeline ?? '').toLowerCase() == 'crm' || (d.pipeline ?? '').toLowerCase() == 'lead';
+              if (isCrm && d.is_won != true) return false;
+              return true;
+            }).toList();
             // Sort by newest first
             _deals.sort((a, b) => (b.createdAt?.getDateTimeInUtc() ?? DateTime.now())
                 .compareTo(a.createdAt?.getDateTimeInUtc() ?? DateTime.now()));
             _isLoading = false;
           });
         }
+      } else {
+        if (mounted) setState(() => _isLoading = false);
       }
     } catch (e) {
       debugPrint('Error fetching deals for queries: $e');

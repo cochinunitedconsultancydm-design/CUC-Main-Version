@@ -63,7 +63,7 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
 
       setState(() {
         _records = recordsList.map((row) => DscRecord(
-          id: int.tryParse(row.id),
+          id: row.id,
           clientName: row.client_name,
           emailId: row.email_id,
           phoneNo: row.phone_no,
@@ -80,7 +80,7 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
     }
   }
 
-  Future<void> _deleteRecord(int id) async {
+  Future<void> _deleteRecord(dynamic id) async {
     if (!_isAdmin) {
       _showError('Permission Denied: Only Admin can delete DSC records');
       return;
@@ -949,16 +949,31 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
                                         details: 'Added digital signature for $clientName',
                                       );
                                     } else {
-                                      final updateDsc = amplify_models.DscRecords(
-                                        id: record.id.toString(),
-                                        client_name: clientName,
-                                        email_id: emailController.text.trim(),
-                                        phone_no: phoneController.text.trim(),
-                                        username: usernameController.text.trim(),
-                                        password: passwordController.text.trim(),
-                                        dsc_taken_date: takenDate?.toIso8601String(),
-                                        dsc_expiry_date: expiryDate?.toIso8601String(),
+                                      final existReq = ModelQueries.get(
+                                        amplify_models.DscRecords.classType,
+                                        amplify_models.DscRecordsModelIdentifier(id: record.id.toString()),
                                       );
+                                      final existRes = await Amplify.API.query(request: existReq).response;
+                                      final updateDsc = existRes.data != null
+                                          ? existRes.data!.copyWith(
+                                              client_name: clientName,
+                                              email_id: emailController.text.trim(),
+                                              phone_no: phoneController.text.trim(),
+                                              username: usernameController.text.trim(),
+                                              password: passwordController.text.trim(),
+                                              dsc_taken_date: takenDate?.toIso8601String(),
+                                              dsc_expiry_date: expiryDate?.toIso8601String(),
+                                            )
+                                          : amplify_models.DscRecords(
+                                              id: record.id.toString(),
+                                              client_name: clientName,
+                                              email_id: emailController.text.trim(),
+                                              phone_no: phoneController.text.trim(),
+                                              username: usernameController.text.trim(),
+                                              password: passwordController.text.trim(),
+                                              dsc_taken_date: takenDate?.toIso8601String(),
+                                              dsc_expiry_date: expiryDate?.toIso8601String(),
+                                            );
                                       await BackupAwareApi().update(updateDsc);
                                       await LoggingService().logAction(
                                         action: 'SIGNATURE_UPDATED',
@@ -1515,9 +1530,10 @@ class _DscManagementScreenState extends State<DscManagementScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => _deleteRecord(r.id!),
-                          icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                        if (r.id != null)
+                          OutlinedButton.icon(
+                            onPressed: () => _deleteRecord(r.id),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 16),
                           label: const Text('Delete'),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.red,

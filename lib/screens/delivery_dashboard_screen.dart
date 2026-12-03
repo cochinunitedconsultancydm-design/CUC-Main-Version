@@ -41,7 +41,7 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
   String _taskFilter = 'All';
   DateTime? _lastPressedAt;
   bool _isCheckedIn = false;
-  int? _attendanceId;
+  String? _attendanceId;
   String? _checkInTimeStr;
   int _dailyTotalMinutes = 0;
   bool _isAttendanceLoading = true;
@@ -103,7 +103,10 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
 
   Future<void> _fetchAttendanceStatus() async {
     final userId = await AuthService().getUserId();
-    if (userId == null) return;
+    if (userId == null) {
+      if (mounted) setState(() => _isAttendanceLoading = false);
+      return;
+    }
 
     try {
       final res = await AttendanceService().getCheckInStatus(userId);
@@ -115,9 +118,9 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
           _dailyTotalMinutes = totalMins;
           if (res != null) {
             _isCheckedIn = true;
-            _attendanceId = res['id'];
-            final checkInTime = DateTime.parse(res['check_in_time']).toLocal();
-            _checkInTimeStr = DateFormat('hh:mm a').format(checkInTime);
+            _attendanceId = res['id']?.toString();
+            final checkInTime = DateTime.tryParse(res['check_in_time']?.toString() ?? '')?.toLocal();
+            _checkInTimeStr = checkInTime != null ? DateFormat('hh:mm a').format(checkInTime) : null;
           } else {
             _isCheckedIn = false;
             _attendanceId = null;

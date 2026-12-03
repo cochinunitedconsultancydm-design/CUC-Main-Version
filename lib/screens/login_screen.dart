@@ -48,6 +48,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _handleLogin() async {
+    if (_isLoading) return;
     if (_formKey.currentState!.validate()) {
       // SECURITY: Check rate limit before attempting login
       final rateLimitMsg = _auth.getRateLimitMessage(_userController.text.trim());

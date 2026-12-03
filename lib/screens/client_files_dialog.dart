@@ -1,6 +1,7 @@
 import '../services/supabase_backup_service.dart';
 import 'package:amplify_api/amplify_api.dart';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:file_picker/file_picker.dart';
@@ -197,13 +198,7 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
             }
           },
         );
-        final res = await Amplify.API.mutate(request: req).response;
-        if (res.hasErrors) throw Exception(res.errors.first.message);
-        
-        // Attempt to sync backup if needed, though BackupAwareApi usually handles this
-        try {
-          BackupAwareApi().update(updatedDoc); // Fire and forget, may fail locally but DB is already updated
-        } catch (_) {}
+        await BackupAwareApi().update(updatedDoc);
       } else {
         // Create new record
         final newRemarks = makeVisible ? 'File OK [SHARED]' : 'File OK';
@@ -221,34 +216,8 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
         setState(() {
           _dbDocs[path] = newDoc;
         });
-        
-        // Use raw GraphQL
-        final req = GraphQLRequest<String>(
-          document: '''
-            mutation CreateClientDocuments(\$input: CreateClientDocumentsInput!) {
-              createClientDocuments(input: \$input) {
-                id
-              }
-            }
-          ''',
-          variables: {
-            'input': {
-              'id': newId,
-              'client_id': widget.client.id.toString(),
-              'client_name': widget.client.name,
-              'document_name': fileName,
-              'storage_path': path,
-              'og_copy': 'Copy',
-              'remarks': newRemarks,
-            }
-          },
-        );
-        final res = await Amplify.API.mutate(request: req).response;
-        if (res.hasErrors) throw Exception(res.errors.first.message);
-        
-        try {
-          BackupAwareApi().create(newDoc); // Fire and forget
-        } catch (_) {}
+
+        await BackupAwareApi().create(newDoc);
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to update visibility: $e'), backgroundColor: Colors.redAccent));
@@ -263,6 +232,7 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
         type: category == 'voice' ? FileType.any : FileType.custom,
         allowedExtensions: category == 'voice' ? null : ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx', 'mp3', 'wav', 'm4a', 'aac', 'ogg'],
         allowMultiple: true,
+        withData: true,
       );
 
       if (result != null && result.files.isNotEmpty) {
@@ -275,8 +245,9 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
         setState(() => _isLoading = true);
         
         for (var pickedFile in result.files) {
-          if (pickedFile.path == null) continue;
-          final filePath = pickedFile.path!;
+          final hasBytes = pickedFile.bytes != null;
+          final hasPath = !kIsWeb && pickedFile.path != null;
+          if (!hasBytes && !hasPath) continue;
           String fileName = pickedFile.name;
           
           if (details['name'] != null && details['name']!.trim().isNotEmpty) {
@@ -295,15 +266,16 @@ class _ClientFilesDialogState extends State<ClientFilesDialog> {
             path = 'public/${widget.client.id}/$category/$fileName';
           }
           
-          // Read file bytes and upload
-          final file = File(filePath);
+          final AWSFile localFile = hasBytes
+              ? AWSFile.fromData(pickedFile.bytes!)
+              : AWSFile.fromPath(pickedFile.path!);
           
           await Amplify.Storage.uploadFile(
-            localFile: AWSFile.fromPath(file.path),
+            localFile: localFile,
             path: StoragePath.fromString(path),
           ).result;
           try {
-            final bytes = await File(file.path).readAsBytes();
+            final bytes = hasBytes ? pickedFile.bytes! : await File(pickedFile.path!).readAsBytes();
             SupabaseBackupService().backupFileInBackground(path, bytes);
           } catch (_) {}
           

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
 import 'encryption_service.dart';
 import 'meta_service.dart';
+import 'supabase_backup_service.dart';
 
 class AppNotification {
   final dynamic id;
@@ -273,8 +274,11 @@ class NotificationService {
       // Only show local/desktop notification if explicitly requested and directed to the current user
       if (showLocal) {
         final prefs = await SharedPreferences.getInstance();
-        final currentUserId = prefs.getInt('current_user_id')?.toString() ?? prefs.getString('current_user_id_str');
-        if (currentUserId != null && userId.toString() == currentUserId.toString()) {
+        final intId = prefs.getInt('current_user_id');
+        final currentUserId = (intId != null && intId > 0)
+            ? intId.toString()
+            : prefs.getString('current_user_id_str');
+        if (currentUserId != null && userId.toString() != '0' && userId.toString() == currentUserId.toString()) {
           await showLocalNotification(title: title, message: message);
         }
       }
@@ -323,11 +327,14 @@ class NotificationService {
       final req = ModelQueries.list(Users.classType, where: Users.ROLE.eq('admin'), limit: 10000);
       final response = await Amplify.API.query(request: req).response;
       final items = (response.data?.items ?? []).whereType<Users>().toList();
-      
+      final userMap = await SupabaseBackupService().getUsernameToIdMap();
+
       for (var row in items) {
-        final adminId = row.id;
+        final uname = (row.username ?? '').toLowerCase().trim();
+        final email = (row.email ?? '').toLowerCase().trim();
+        final resolvedAdminId = int.tryParse(row.id.toString()) ?? userMap[uname] ?? userMap[email] ?? row.id;
         await sendNotification(
-          userId: adminId,
+          userId: resolvedAdminId,
           title: title,
           message: message,
           type: type,
@@ -369,10 +376,14 @@ class NotificationService {
       final admins = (response.data?.items ?? []).whereType<Users>().toList();
 
       final prefs = await SharedPreferences.getInstance();
-      final myId = prefs.getInt('current_user_id') ?? 1;
+      final rawMyId = prefs.getInt('current_user_id');
+      final myId = (rawMyId != null && rawMyId > 0) ? rawMyId : 1;
+      final userMap = await SupabaseBackupService().getUsernameToIdMap();
 
       for (var admin in admins) {
-        final adminIdInt = int.tryParse(admin.id.toString());
+        final uname = (admin.username ?? '').toLowerCase().trim();
+        final email = (admin.email ?? '').toLowerCase().trim();
+        final adminIdInt = int.tryParse(admin.id.toString()) ?? userMap[uname] ?? userMap[email];
         if (adminIdInt != null) {
           final content = '[CRM Escalation] ⏰ Follow-up Overdue!\nLead: $leadName\nPhone: ${contactInfo ?? "N/A"}\nPlace: ${company ?? "N/A"}\nStatus: ${contactStatus ?? "Pending"}\nScheduled Time: $timeFormatted\nStaff did not follow up on this lead.';
           final encryptedContent = EncryptionService().encryptText(content);
@@ -536,7 +547,14 @@ class NotificationService {
         final stage = dealMap.stage ?? '';
 
         // Check frequency for Deal from pre-fetched notifications
-        final notifs = allNotifs.where((e) => e.deal_id?.toString() == dealId.toString() && e.type == 'reminder').toList();
+        final dealIdInt = int.tryParse(dealId.toString());
+        final notifs = allNotifs.where((e) {
+          if (e.type != 'reminder') return false;
+          if (dealIdInt != null && e.deal_id == dealIdInt) return true;
+          return e.title == 'Reminder: Pending Deal' &&
+              (e.message ?? '').contains('"$name"') &&
+              e.user_id?.toString() == resId.toString();
+        }).toList();
         notifs.sort((a, b) => (b.created_at ?? '').compareTo(a.created_at ?? ''));
         
         bool shouldNotify = true;
@@ -590,7 +608,13 @@ class NotificationService {
         }
 
         // Check last notification for this task from pre-fetched notifications
-        final notifs = allNotifs.where((e) => e.task_id?.toString() == taskId.toString() && (e.type == 'reminder' || e.type == 'alert')).toList();
+        final taskIdInt = int.tryParse(taskId.toString());
+        final notifs = allNotifs.where((e) {
+          if (e.type != 'reminder' && e.type != 'alert') return false;
+          if (taskIdInt != null && e.task_id == taskIdInt) return true;
+          return (e.message ?? '').contains('"$title"') &&
+              e.user_id?.toString() == assignedTo.toString();
+        }).toList();
         notifs.sort((a, b) => (b.created_at ?? '').compareTo(a.created_at ?? ''));
         
         bool shouldNotify = true;

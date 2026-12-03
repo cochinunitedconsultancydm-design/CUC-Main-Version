@@ -2377,22 +2377,45 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
                             );
                             await BackupAwareApi().create(model);
                           } else {
-                            final model = amplify_models.Clients(
-                              id: newClient.id,
-                              name: newClient.name,
-                              email: newClient.email,
-                              phone: newClient.phone,
-                              address: newClient.address,
-                              type_of_work: newClient.typeOfWork,
-                              file_no: newClient.fileNo,
-                              file_date: newClient.fileDate,
-                              is_contacted: newClient.isContacted,
-                              dob: newClient.dob,
-                              managed_by: newClient.managedBy,
-                              case_number: newClient.registrationNumber,
-                              companies: newClient.companies,
-                              custom_fields: newClient.customFields,
+                            final existReq = ModelQueries.get(
+                              amplify_models.Clients.classType,
+                              amplify_models.ClientsModelIdentifier(id: newClient.id.toString()),
                             );
+                            final existRes = await Amplify.API.query(request: existReq).response;
+                            final model = existRes.data != null
+                                ? existRes.data!.copyWith(
+                                    name: newClient.name,
+                                    email: newClient.email,
+                                    phone: newClient.phone,
+                                    address: newClient.address,
+                                    type_of_work: newClient.typeOfWork,
+                                    file_no: newClient.fileNo,
+                                    file_date: newClient.fileDate,
+                                    is_contacted: newClient.isContacted,
+                                    dob: newClient.dob,
+                                    managed_by: newClient.managedBy,
+                                    case_number: newClient.registrationNumber,
+                                    companies: newClient.companies,
+                                    custom_fields: newClient.customFields,
+                                  )
+                                : amplify_models.Clients(
+                                    id: newClient.id,
+                                    name: newClient.name,
+                                    email: newClient.email,
+                                    phone: newClient.phone,
+                                    address: newClient.address,
+                                    type_of_work: newClient.typeOfWork,
+                                    file_no: newClient.fileNo,
+                                    file_date: newClient.fileDate,
+                                    is_contacted: newClient.isContacted,
+                                    dob: newClient.dob,
+                                    managed_by: newClient.managedBy,
+                                    case_number: newClient.registrationNumber,
+                                    companies: newClient.companies,
+                                    custom_fields: newClient.customFields,
+                                    balance_due: client.balanceDue,
+                                    created_at: client.createdAt,
+                                  );
                             await BackupAwareApi().update(model);
                           }
                           

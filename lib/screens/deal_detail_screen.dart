@@ -998,7 +998,7 @@ final dLink = "";
               if (bData is Map) {
                 final adv = bData['advance_received'];
                 if (adv != null && adv.toString().isNotEmpty) {
-                  final advVal = double.tryParse(adv.toString());
+                  final advVal = double.tryParse(adv.toString().replaceAll(RegExp(r'[^0-9.]'), ''));
                   if (advVal != null && advVal > 0) {
                     _paymentReceivedController.text = advVal.toInt().toString();
                     _partPaymentAmountController.text = advVal.toInt().toString();
@@ -1032,7 +1032,7 @@ final dLink = "";
                 }
                 final adv = bd['advance_received'];
                 if (adv != null && adv.toString().isNotEmpty) {
-                  final advVal = double.tryParse(adv.toString());
+                  final advVal = double.tryParse(adv.toString().replaceAll(RegExp(r'[^0-9.]'), ''));
                   if (advVal != null && advVal > 0) {
                     _paymentReceivedController.text = advVal.toInt().toString();
                     _partPaymentAmountController.text = advVal.toInt().toString();
@@ -1332,11 +1332,15 @@ final dLink = "";
                 data = Map<String, dynamic>.from(jsonDecode(billObj.data!));
               } catch (_) {}
             }
-            final oldReceived = double.tryParse(data['advance_received']?.toString() ?? '0') ?? 0;
-            data['advance_received'] = received.toString();
-            data['balance_due'] = balance.toString();
+            final oldReceived = double.tryParse(
+                  (data['advance_received']?.toString() ?? '0').replaceAll(RegExp(r'[^0-9.]'), ''),
+                ) ?? 0;
+            final isFullyPaid = total > 0 && balance <= 0;
+            data['advance_received'] = received.toStringAsFixed(0);
+            data['balance_due'] = isFullyPaid ? '0/-' : '${balance.toStringAsFixed(0)}/-';
+            data['payment_received'] = isFullyPaid;
 
-            final newStatus = (total > 0 && balance <= 0)
+            final newStatus = isFullyPaid
                 ? 'Received'
                 : (received > 0 ? 'Part Payment' : (billObj.status ?? 'Pending'));
 
@@ -1355,10 +1359,11 @@ final dLink = "";
               final prefs = await SharedPreferences.getInstance();
               final currentUserName = prefs.getString('user_name') ?? 'Staff';
               await BillingService().logAccountingEntryForPayment(
-                billing: Billing.fromMap(billObj.toMap()),
+                billing: Billing.fromMap(updatedBill.toMap()),
                 paidAmount: newPaymentAmount,
                 paymentMode: 'Work File Direct Entry',
                 recorderName: currentUserName,
+                updateLinkedDeal: false,
               );
             }
           }
@@ -6153,22 +6158,6 @@ final dLink = "";
 
     if (widget.deal?.id != null) {
       await _dealService.addActivity(activity);
-      
-      // 2. Save to Amplify for client portal
-      try {
-        final amplifyAct = amplify_models.DealActivities(
-          deal_id: widget.deal!.id!.toString(),
-          type: 'daily_update',
-          title: 'Daily Update',
-          description: description,
-          created_by: myId,
-          created_at: DateTime.now().toIso8601String(),
-        );
-        final req = ModelMutations.create(amplifyAct);
-        await Amplify.API.mutate(request: req).response;
-      } catch (e) {
-        debugPrint('Error saving to Amplify: $e');
-      }
 
       _commentController.clear();
       _loadDetails();
@@ -6245,21 +6234,6 @@ final dLink = "";
 
                 if (widget.deal?.id != null) {
                   await _dealService.addActivity(activity);
-                  
-                  try {
-                    final amplifyAct = amplify_models.DealActivities(
-                      deal_id: widget.deal!.id!,
-                      type: 'daily_update',
-                      title: 'Daily Update',
-                      description: description,
-                      created_by: myId,
-                      created_at: DateTime.now().toIso8601String(),
-                    );
-                    final req = ModelMutations.create(amplifyAct);
-                    await Amplify.API.mutate(request: req).response;
-                  } catch (e) {
-                    debugPrint('Error saving to Amplify: $e');
-                  }
                   
                   _loadDetails();
                   if (mounted) {

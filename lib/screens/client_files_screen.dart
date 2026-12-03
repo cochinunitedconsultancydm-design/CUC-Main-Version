@@ -1997,18 +1997,33 @@ class _WorkFileDetailDialogState extends State<WorkFileDetailDialog> {
   }
 
   Future<void> _selectFromVault() async {
-    final clientId = _currentWorkFile.company ?? '';
-    if (clientId.isEmpty) {
+    final rawClientId = _currentWorkFile.client_id?.toString() ?? '';
+    final rawClientName = _currentWorkFile.client_name?.trim() ?? _currentWorkFile.company?.trim() ?? '';
+    if (rawClientId.isEmpty && rawClientName.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Client ID not found on this Work File.')));
       return;
     }
     
     Client? client;
     try {
-      final req = ModelQueries.get(amplify_models.Clients.classType, amplify_models.ClientsModelIdentifier(id: clientId));
-      final res = await Amplify.API.query(request: req).response;
-      if (res.data != null) {
-        final dbClient = res.data!;
+      amplify_models.Clients? dbClient;
+      if (rawClientId.isNotEmpty) {
+        final req = ModelQueries.get(amplify_models.Clients.classType, amplify_models.ClientsModelIdentifier(id: rawClientId));
+        final res = await Amplify.API.query(request: req).response;
+        dbClient = res.data;
+      }
+      if (dbClient == null && rawClientName.isNotEmpty) {
+        final listReq = ModelQueries.list(
+          amplify_models.Clients.classType,
+          where: amplify_models.Clients.NAME.eq(rawClientName),
+          limit: 1,
+        );
+        final listRes = await Amplify.API.query(request: listReq).response;
+        if (listRes.data?.items.isNotEmpty == true) {
+          dbClient = listRes.data!.items.first;
+        }
+      }
+      if (dbClient != null) {
         client = Client(
           id: dbClient.id,
           name: dbClient.name ?? 'Unknown',
@@ -2378,7 +2393,7 @@ class _WorkFileDetailDialogState extends State<WorkFileDetailDialog> {
     if (!mounted) return;
 
     final prefs = await SharedPreferences.getInstance();
-    final currentUserName = prefs.getString('current_user_name') ?? 'Unknown';
+    final currentUserName = prefs.getString('user_name') ?? prefs.getString('current_user_name') ?? 'Unknown';
 
     showDialog(
       context: context,

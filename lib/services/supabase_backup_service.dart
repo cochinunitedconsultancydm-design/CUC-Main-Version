@@ -17,6 +17,13 @@ class SupabaseBackupService {
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ6eHRnaXFqZ2ZvamJsZXpkdWJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU3OTMxMzIsImV4cCI6MjA4MTM2OTEzMn0.E8IKI5PvnW9WoEX4EcXvcSVk0b74LGrrQhNhFX99Dxo';
   static const String _storageBucket = 'cuc-backups';
 
+  String get supabaseUrl => _supabaseUrl;
+  Map<String, String> get restHeaders => {
+        'apikey': _supabaseKey,
+        'Authorization': 'Bearer $_supabaseKey',
+        'Content-Type': 'application/json',
+      };
+
   bool _isSyncingFiles = false;
   DateTime? _bucketUnavailableUntil;
 

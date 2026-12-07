@@ -1,4 +1,5 @@
 import 'package:amplify_api/amplify_api.dart';
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -74,8 +75,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   String? _errorMessage;
   List<Map<String, dynamic>> _recentActivity = [];
   List<Map<String, dynamic>> _globalBillings = [];
+  Timer? _editRequestPollTimer;
+
   @override
   void dispose() {
+    _editRequestPollTimer?.cancel();
     FiscalYearService.currentPeriod.removeListener(_fetchAdminStats);
     super.dispose();
   }
@@ -96,6 +100,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     NotificationService().checkAndSendFrequentReminders();
     _checkTodayChecklists();
     EditRequestService().getAllRequests(forceRefresh: true);
+    _editRequestPollTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => EditRequestService().getAllRequests(forceRefresh: true),
+    );
 
     // Silent auto-backup (runs once per 24 hours)
     AutoBackupService().runIfNeeded();
@@ -143,6 +151,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   Future<void> _fetchAdminStats() async {
+    EditRequestService().getAllRequests(forceRefresh: true);
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -1010,7 +1019,44 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         children: [
           // System Banner
           _buildSystemBanner(isWide),
-          const SizedBox(height: 32),
+          const SizedBox(height: 16),
+          ValueListenableBuilder<int>(
+            valueListenable: EditRequestService().pendingCount,
+            builder: (_, pending, __) {
+              if (pending <= 0) return const SizedBox.shrink();
+              return Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.amber.shade300),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.edit_notifications_rounded, color: Colors.amber.shade900, size: 24),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        '$pending Pending Edit Request${pending == 1 ? "" : "s"} awaiting your approval',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.amber.shade900),
+                      ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () => setState(() => _selectedIndex = 34),
+                      icon: const Icon(Icons.rate_review_rounded, size: 16),
+                      label: const Text('Review Requests'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.amber.shade800,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
           
           GridView.count(
             shrinkWrap: true,

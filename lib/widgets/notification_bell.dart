@@ -4,6 +4,7 @@ import '../services/auth_service.dart';
 import 'package:intl/intl.dart';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/supabase_backup_service.dart';
 
 class NotificationBell extends StatefulWidget {
   const NotificationBell({super.key});
@@ -52,9 +53,18 @@ class _NotificationBellState extends State<NotificationBell> {
   Future<void> _loadNotifications() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final userId = prefs.getInt('current_user_id');
-      
-      if (userId != null) {
+      int? userId = prefs.getInt('current_user_id');
+      if (userId == null || userId <= 0) {
+        final uname = (prefs.getString('user_name') ?? await AuthService().getUserName() ?? '').toLowerCase().trim();
+        final map = await SupabaseBackupService().getUsernameToIdMap();
+        if (uname.isNotEmpty && map.containsKey(uname)) {
+          userId = map[uname];
+        } else if (await AuthService().isAdmin()) {
+          userId = 1;
+        }
+      }
+
+      if (userId != null && userId > 0) {
         _userId = userId;
         final notifs = await _service.getUnreadNotifications(userId);
         if (mounted) setState(() => _notifications = notifs);

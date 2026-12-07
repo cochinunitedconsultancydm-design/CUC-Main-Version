@@ -1461,6 +1461,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         reqBy.isNotEmpty &&
                         (reqBy == cur || cur.contains(reqBy) || reqBy.contains(cur));
                   }
+                  if (!canEdit && (bill.id?.isNotEmpty ?? false)) {
+                    final latestReq = await EditRequestService().getLatestRequestForRecord(
+                      'Billing',
+                      bill.id!,
+                      forceRefresh: true,
+                    );
+                    if (latestReq != null && latestReq.isApproved) {
+                      canEdit = true;
+                    }
+                  }
                   if (!canEdit) {
                     final existingMap = bill.data?['edit_request'];
                     await showRequestEditPermissionDialog(

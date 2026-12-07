@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
@@ -19,21 +20,26 @@ class _EditRequestsScreenState extends State<EditRequestsScreen> {
   String _moduleFilter = 'All';
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     _loadRequests(forceRefresh: true);
+    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _loadRequests(forceRefresh: true, silent: true);
+    });
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadRequests({bool forceRefresh = false}) async {
-    if (mounted) setState(() => _isLoading = true);
+  Future<void> _loadRequests({bool forceRefresh = false, bool silent = false}) async {
+    if (!silent && mounted) setState(() => _isLoading = true);
     final items = await _service.getAllRequests(forceRefresh: forceRefresh);
     if (mounted) {
       setState(() {
@@ -424,10 +430,14 @@ class _EditRequestsScreenState extends State<EditRequestsScreen> {
   Widget _buildRequestCard(EditRequestItem item, int index) {
     final Color statusColor = item.isPending
         ? Colors.amber.shade800
-        : (item.isApproved ? Colors.green.shade700 : Colors.red.shade700);
+        : (item.isApproved
+            ? Colors.green.shade700
+            : (item.status == 'COMPLETED' ? Colors.teal.shade700 : Colors.red.shade700));
     final Color statusBg = item.isPending
         ? Colors.amber.shade50
-        : (item.isApproved ? Colors.green.shade50 : Colors.red.shade50);
+        : (item.isApproved
+            ? Colors.green.shade50
+            : (item.status == 'COMPLETED' ? Colors.teal.shade50 : Colors.red.shade50));
 
     return Container(
       padding: const EdgeInsets.all(18),

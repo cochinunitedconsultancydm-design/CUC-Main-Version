@@ -1846,6 +1846,16 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                           reqBy.isNotEmpty &&
                           (reqBy == userName || userName.contains(reqBy) || reqBy.contains(userName));
                     }
+                    if (!canEdit && (bill.id?.isNotEmpty ?? false)) {
+                      final latestReq = await EditRequestService().getLatestRequestForRecord(
+                        'Billing',
+                        bill.id!,
+                        forceRefresh: true,
+                      );
+                      if (latestReq != null && latestReq.isApproved) {
+                        canEdit = true;
+                      }
+                    }
                     if (!canEdit) {
                       final existingMap = bill.data?['edit_request'];
                       if (!parentCtx.mounted) return;

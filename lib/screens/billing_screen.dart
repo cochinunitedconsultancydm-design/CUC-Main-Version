@@ -29,6 +29,7 @@ import '../services/supabase_backup_service.dart';
 import '../services/meta_service.dart';
 import '../services/receipt_service.dart';
 import '../services/notification_service.dart';
+import '../services/edit_request_service.dart';
 class BillingScreen extends StatefulWidget {
   final String? initialStatusFilter;
   final String? initialTypeFilter;
@@ -48,6 +49,7 @@ class _BillingScreenState extends State<BillingScreen> {
   bool _isAmarnath = false;
   String _currentUserName = '';
   String _currentUserRole = '';
+  int? _currentUserId;
   bool _isLoading = true;
   bool _isFetchingMore = false;
   final int _limit = 50;
@@ -117,6 +119,10 @@ class _BillingScreenState extends State<BillingScreen> {
     final isAdmin = await AuthService().isAdmin();
     final userName = await AuthService().getUserName();
     final role = await AuthService().getUserRole();
+    var userId = await AuthService().getUserId();
+    if ((userId == null || userId <= 0) && (userName?.isNotEmpty ?? false)) {
+      userId = await SupabaseBackupService().getUserIdByUsername(userName!);
+    }
     final isAmarnath = userName?.toLowerCase().trim() == 'amarnath';
     if (mounted) {
       setState(() {
@@ -124,6 +130,7 @@ class _BillingScreenState extends State<BillingScreen> {
         _isAmarnath = isAmarnath;
         _currentUserName = userName ?? '';
         _currentUserRole = role ?? 'staff';
+        _currentUserId = userId;
       });
     }
   }
@@ -1719,16 +1726,29 @@ class _BillingScreenState extends State<BillingScreen> {
     if (_isAdmin) return true;
     final editReq = b.data?['edit_request'];
     if (editReq != null && editReq['status'] == 'APPROVED') {
+      final reqId = int.tryParse(editReq['requested_by_id']?.toString() ?? '');
+      if (reqId != null && reqId > 0 && _currentUserId != null && _currentUserId! > 0 && reqId == _currentUserId) {
+        return true;
+      }
       final reqUser = (editReq['requested_by'] ?? '').toString().toLowerCase().trim();
+      final reqUserCompact = reqUser.replaceAll(RegExp(r'\s+'), '');
       final current = _currentUserName.toLowerCase().trim();
-      if (reqUser.isNotEmpty && (reqUser == current || current.contains(reqUser) || reqUser.contains(current))) {
+      final currentCompact = current.replaceAll(RegExp(r'\s+'), '');
+      if (reqUser.isNotEmpty &&
+          current.isNotEmpty &&
+          (reqUser == current ||
+              reqUserCompact == currentCompact ||
+              current.contains(reqUser) ||
+              reqUser.contains(current) ||
+              currentCompact.contains(reqUserCompact) ||
+              reqUserCompact.contains(currentCompact))) {
         return true;
       }
     }
     return false;
   }
 
-  void _showRequestEditDialog(Billing b) {
+  Future<bool> _showRequestEditDialog(Billing b) async {
     String selectedCategory = _editReasonCategories.first;
     final detailsController = TextEditingController();
     bool isSubmitting = false;
@@ -1737,10 +1757,10 @@ class _BillingScreenState extends State<BillingScreen> {
     final bool hasPending = existingReq != null && existingReq['status'] == 'PENDING';
     final bool wasRejected = existingReq != null && existingReq['status'] == 'REJECTED';
 
-    showDialog(
+    final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) {
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setModalState) {
           return AlertDialog(
             title: Row(
               children: [
@@ -1809,15 +1829,18 @@ class _BillingScreenState extends State<BillingScreen> {
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                     ),
                     items: _editReasonCategories.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontSize: 13)))).toList(),
-                    onChanged: (val) {
-                      if (val != null) setModalState(() => selectedCategory = val);
-                    },
+                    onChanged: hasPending
+                        ? null
+                        : (val) {
+                            if (val != null) setModalState(() => selectedCategory = val);
+                          },
                   ),
                   const SizedBox(height: 16),
                   const Text('Detailed Explanation *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 6),
                   TextField(
                     controller: detailsController,
+                    enabled: !hasPending,
                     maxLines: 3,
                     decoration: InputDecoration(
                       hintText: 'Explain what needs to be changed and why (minimum 5 characters)...',
@@ -1835,64 +1858,61 @@ class _BillingScreenState extends State<BillingScreen> {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-              ElevatedButton.icon(
-                onPressed: isSubmitting
-                    ? null
-                    : () async {
-                        final details = detailsController.text.trim();
-                        if (details.length < 5) {
-                          _msg('Please enter a detailed explanation (minimum 5 characters)', false);
-                          return;
-                        }
-                        setModalState(() => isSubmitting = true);
-                        try {
-                          final d = Map<String, dynamic>.from(b.data ?? {});
-                          d['edit_request'] = {
-                            'requested_by': _currentUserName.isNotEmpty ? _currentUserName : 'staff',
-                            'requested_by_name': _currentUserName.isNotEmpty ? _currentUserName : 'Staff Member',
-                            'requested_at': DateTime.now().toIso8601String(),
-                            'reason_category': selectedCategory,
-                            'reason_details': details,
-                            'status': 'PENDING',
-                          };
-                          await _billingService.updateBilling(b.id!, {'data': d});
-                          await _log.logAction(
-                            action: 'INVOICE_EDIT_REQUESTED',
-                            targetType: 'Invoice',
-                            targetId: b.invoiceNo ?? '',
-                            details: 'Staff $_currentUserName requested edit. Reason: $selectedCategory - $details',
-                          );
-                          await NotificationService().notifyAdmins(
-                            title: 'Edit Request: Billing',
-                            message: '$_currentUserName requested edit access for ${b.invoiceNo ?? "Bill"} ($selectedCategory).',
-                            type: 'info',
-                          );
-                          if (mounted) Navigator.pop(context);
-                          _fetchBillings(refresh: true);
-                          _msg('Edit request submitted to Admin for approval', true);
-                        } catch (e) {
-                          _msg('Failed to submit request: $e', false);
-                        } finally {
-                          if (mounted) setModalState(() => isSubmitting = false);
-                        }
-                      },
-                icon: const Icon(Icons.send_rounded, size: 16),
-                label: isSubmitting
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Text('Submit Request'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              TextButton(onPressed: () => Navigator.pop(dialogCtx, false), child: const Text('Close')),
+              if (!hasPending)
+                ElevatedButton.icon(
+                  onPressed: isSubmitting
+                      ? null
+                      : () async {
+                          final details = detailsController.text.trim();
+                          if (details.length < 5) {
+                            _msg('Please enter a detailed explanation (minimum 5 characters)', false);
+                            return;
+                          }
+                          setModalState(() => isSubmitting = true);
+                          try {
+                            final created = await EditRequestService().submitRequest(
+                              module: 'Billing',
+                              recordId: b.id!.toString(),
+                              recordTitle: '${b.invoiceNo ?? b.type ?? "Bill"} • ${b.clientName ?? ""}',
+                              reasonCategory: selectedCategory,
+                              reasonDetails: details,
+                            );
+                            if (dialogCtx.mounted) {
+                              if (created != null) {
+                                Navigator.pop(dialogCtx, true);
+                              } else {
+                                setModalState(() => isSubmitting = false);
+                                _msg('Failed to submit request. Please try again.', false);
+                              }
+                            }
+                          } catch (e) {
+                            if (dialogCtx.mounted) setModalState(() => isSubmitting = false);
+                            _msg('Failed to submit request: $e', false);
+                          }
+                        },
+                  icon: const Icon(Icons.send_rounded, size: 16),
+                  label: isSubmitting
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Text('Submit Request'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
                 ),
-              ),
             ],
           );
         },
       ),
     );
+    if (submitted == true) {
+      await _fetchBillings(refresh: true);
+      if (mounted) _msg('Edit request submitted to Admin for approval', true);
+      return true;
+    }
+    return false;
   }
 
   void _showAdminReviewDialog(Billing b) {
@@ -1999,24 +2019,28 @@ class _BillingScreenState extends State<BillingScreen> {
                         }
                         setModalState(() => isProcessing = true);
                         try {
-                          final d = Map<String, dynamic>.from(b.data ?? {});
-                          d['edit_request'] = {
-                            ...?editReq,
-                            'status': 'REJECTED',
-                            'reviewed_by': _currentUserName,
-                            'reviewed_at': DateTime.now().toIso8601String(),
-                            'review_remarks': remarks,
-                          };
-                          await _billingService.updateBilling(b.id!, {'data': d});
-                          await _log.logAction(
-                            action: 'INVOICE_EDIT_REJECTED',
-                            targetType: 'Invoice',
-                            targetId: b.invoiceNo ?? '',
-                            details: 'Admin $_currentUserName rejected edit request for ${b.invoiceNo}. Remarks: $remarks',
+                          final reqItem = EditRequestItem(
+                            id: 'BILLING:${b.id}',
+                            module: 'Billing',
+                            recordId: b.id!.toString(),
+                            recordTitle: '${b.invoiceNo ?? b.type ?? "Bill"} • ${b.clientName ?? ""}',
+                            requestedBy: editReq['requested_by']?.toString() ?? 'staff',
+                            requestedByName: editReq['requested_by_name']?.toString() ?? editReq['requested_by']?.toString() ?? 'Staff',
+                            requestedById: int.tryParse(editReq['requested_by_id']?.toString() ?? ''),
+                            requestedAt: editReq['requested_at']?.toString() ?? '',
+                            reasonCategory: editReq['reason_category']?.toString() ?? 'Edit Request',
+                            reasonDetails: editReq['reason_details']?.toString() ?? '',
+                            status: editReq['status']?.toString() ?? 'PENDING',
+                            billing: b,
                           );
-                          if (mounted) Navigator.pop(context);
+                          final ok = await EditRequestService().reviewRequest(
+                            reqItem,
+                            approve: false,
+                            remarks: remarks,
+                          );
+                          if (context.mounted) Navigator.pop(context);
                           _fetchBillings(refresh: true);
-                          _msg('Edit request marked as NOT APPROVED', true);
+                          _msg(ok ? 'Edit request marked as NOT APPROVED' : 'Failed to reject request', ok);
                         } catch (e) {
                           _msg('Error rejecting request: $e', false);
                         } finally {
@@ -2033,24 +2057,28 @@ class _BillingScreenState extends State<BillingScreen> {
                     : () async {
                         setModalState(() => isProcessing = true);
                         try {
-                          final d = Map<String, dynamic>.from(b.data ?? {});
-                          d['edit_request'] = {
-                            ...?editReq,
-                            'status': 'APPROVED',
-                            'reviewed_by': _currentUserName,
-                            'reviewed_at': DateTime.now().toIso8601String(),
-                            'review_remarks': remarksCtrl.text.trim(),
-                          };
-                          await _billingService.updateBilling(b.id!, {'data': d});
-                          await _log.logAction(
-                            action: 'INVOICE_EDIT_APPROVED',
-                            targetType: 'Invoice',
-                            targetId: b.invoiceNo ?? '',
-                            details: 'Admin $_currentUserName approved edit request for ${b.invoiceNo} for staff ${editReq['requested_by']}',
+                          final reqItem = EditRequestItem(
+                            id: 'BILLING:${b.id}',
+                            module: 'Billing',
+                            recordId: b.id!.toString(),
+                            recordTitle: '${b.invoiceNo ?? b.type ?? "Bill"} • ${b.clientName ?? ""}',
+                            requestedBy: editReq['requested_by']?.toString() ?? 'staff',
+                            requestedByName: editReq['requested_by_name']?.toString() ?? editReq['requested_by']?.toString() ?? 'Staff',
+                            requestedById: int.tryParse(editReq['requested_by_id']?.toString() ?? ''),
+                            requestedAt: editReq['requested_at']?.toString() ?? '',
+                            reasonCategory: editReq['reason_category']?.toString() ?? 'Edit Request',
+                            reasonDetails: editReq['reason_details']?.toString() ?? '',
+                            status: editReq['status']?.toString() ?? 'PENDING',
+                            billing: b,
                           );
-                          if (mounted) Navigator.pop(context);
+                          final ok = await EditRequestService().reviewRequest(
+                            reqItem,
+                            approve: true,
+                            remarks: remarksCtrl.text.trim(),
+                          );
+                          if (context.mounted) Navigator.pop(context);
                           _fetchBillings(refresh: true);
-                          _msg('Edit request APPROVED! Staff can now edit this bill.', true);
+                          _msg(ok ? 'Edit request APPROVED! Staff can now edit this bill.' : 'Failed to approve request', ok);
                         } catch (e) {
                           _msg('Error approving request: $e', false);
                         } finally {
@@ -2227,19 +2255,44 @@ class _BillingScreenState extends State<BillingScreen> {
     content: Text(t), behavior: SnackBarBehavior.floating, backgroundColor: ok ? Colors.green.shade600 : Colors.redAccent,
   ));
 
-  void _openCreator([Billing? b, bool forceReadOnly = false]) {
-    final canEdit = _canEditBilling(b);
-    final isReadOnly = forceReadOnly || (b != null && !canEdit);
+  Future<void> _openCreator([Billing? b, bool forceReadOnly = false]) async {
+    Billing? targetBilling = b;
+    if (b != null && b.id != null && !_isAdmin && !_canEditBilling(b)) {
+      try {
+        final freshRes = await Amplify.API
+            .query(
+              request: ModelQueries.get(
+                Billings.classType,
+                BillingsModelIdentifier(id: b.id.toString()),
+              ),
+            )
+            .response;
+        if (freshRes.data != null) {
+          targetBilling = Billing.fromMap(freshRes.data!.toJson());
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    final canEdit = _canEditBilling(targetBilling);
+    final isReadOnly = forceReadOnly || (targetBilling != null && !canEdit);
 
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => InvoiceCreatorPage(
-        billing: b,
+      builder: (creatorCtx) => InvoiceCreatorPage(
+        billing: targetBilling,
         isReadOnly: isReadOnly,
         canEdit: canEdit,
-        onRequestEdit: b != null ? () => _showRequestEditDialog(b) : null,
+        onRequestEdit: targetBilling != null
+            ? () async {
+                final submitted = await _showRequestEditDialog(targetBilling!);
+                if (submitted && creatorCtx.mounted) {
+                  Navigator.pop(creatorCtx);
+                }
+              }
+            : null,
         onSaved: (dynamic id) {
           _fetchBillings(refresh: true);
-          Navigator.pop(context);
+          Navigator.pop(creatorCtx);
         },
       ),
     ));
@@ -2249,7 +2302,7 @@ class _BillingScreenState extends State<BillingScreen> {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): _openCreator,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => _openCreator(),
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () => _searchFocusNode.requestFocus(),
       },
       child: Focus(

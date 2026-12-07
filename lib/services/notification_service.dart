@@ -7,8 +7,11 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:amplify_flutter/amplify_flutter.dart';
 import '../models/ModelProvider.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cuc_app/services/backup_aware_api.dart';
+import 'auth_service.dart';
 import 'encryption_service.dart';
 import 'meta_service.dart';
 import 'supabase_backup_service.dart';
@@ -196,18 +199,34 @@ class NotificationService {
   }
 
   Future<List<AppNotification>> getUnreadNotifications(dynamic userId) async {
+    final parsedUserId = userId is int ? userId : int.tryParse(userId.toString()) ?? 0;
+    if (parsedUserId > 0) {
+      try {
+        final sb = SupabaseBackupService();
+        final uri = Uri.parse(
+          '${sb.supabaseUrl}/rest/v1/notifications?user_id=eq.$parsedUserId&is_read=eq.false&type=neq.EDIT_REQUEST&select=*&order=id.desc&limit=50',
+        );
+        final res = await http.get(uri, headers: sb.restHeaders).timeout(const Duration(seconds: 8));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final List<dynamic> rows = jsonDecode(res.body) as List<dynamic>;
+          return rows
+              .whereType<Map<String, dynamic>>()
+              .map((m) => AppNotification.fromMap(m))
+              .toList();
+        }
+      } catch (e) {
+        debugPrint('Supabase getUnreadNotifications fallback error: $e');
+      }
+    }
     try {
-      final parsedUserId = userId is int ? userId : int.tryParse(userId.toString()) ?? 0;
       final req = ModelQueries.list(
         Notifications.classType,
-        where: Notifications.IS_READ.eq(false).and(Notifications.USER_ID.eq(parsedUserId)),
-        limit: 100,
+        where: Notifications.IS_READ.eq(false).and(Notifications.USER_ID.eq(parsedUserId)).and(Notifications.TYPE.ne('EDIT_REQUEST')),
+        limit: 1000,
       );
       final res = await Amplify.API.query(request: req).response;
       var items = res.data?.items.where((e) => e != null).cast<Notifications>().toList() ?? [];
-      
       items.sort((a, b) => (b.created_at ?? '').compareTo(a.created_at ?? ''));
-      
       return items.take(50).map((n) => AppNotification.fromMap(n.toMap())).toList();
     } catch (e) {
       debugPrint('Error getting unread notifications: $e');
@@ -217,12 +236,24 @@ class NotificationService {
 
   Future<void> markAsRead(dynamic notificationId) async {
     try {
-      final req = ModelQueries.list(Notifications.classType, where: Notifications.ID.eq(notificationId.toString()), limit: 10000);
-      final res = await Amplify.API.query(request: req).response;
-      if (res.data?.items.isNotEmpty == true) {
-        final notif = res.data!.items.first!;
-        final updated = notif.copyWith(is_read: true);
-        await BackupAwareApi().update(updated);
+      final intId = int.tryParse(notificationId.toString());
+      if (intId != null) {
+        final sb = SupabaseBackupService();
+        await http
+            .patch(
+              Uri.parse('${sb.supabaseUrl}/rest/v1/notifications?id=eq.$intId'),
+              headers: sb.restHeaders,
+              body: jsonEncode({'is_read': true}),
+            )
+            .timeout(const Duration(seconds: 8));
+      } else {
+        final req = ModelQueries.list(Notifications.classType, where: Notifications.ID.eq(notificationId.toString()), limit: 10);
+        final res = await Amplify.API.query(request: req).response;
+        if (res.data?.items.isNotEmpty == true) {
+          final notif = res.data!.items.first!;
+          final updated = notif.copyWith(is_read: true);
+          await BackupAwareApi().update(updated);
+        }
       }
     } catch (e) {
       debugPrint('Error marking notification as read: $e');
@@ -232,14 +263,28 @@ class NotificationService {
   Future<void> markAllAsRead(dynamic userId) async {
     try {
       final parsedUserId = userId is int ? userId : int.tryParse(userId.toString()) ?? 0;
+      if (parsedUserId > 0) {
+        final sb = SupabaseBackupService();
+        await http
+            .patch(
+              Uri.parse('${sb.supabaseUrl}/rest/v1/notifications?user_id=eq.$parsedUserId&is_read=eq.false'),
+              headers: sb.restHeaders,
+              body: jsonEncode({'is_read': true}),
+            )
+            .timeout(const Duration(seconds: 8));
+      }
+    } catch (e) {
+      debugPrint('Error marking all as read in Supabase: $e');
+    }
+    try {
+      final parsedUserId = userId is int ? userId : int.tryParse(userId.toString()) ?? 0;
       final req = ModelQueries.list(
-        Notifications.classType, 
-        where: Notifications.IS_READ.eq(false).and(Notifications.USER_ID.eq(parsedUserId)), 
+        Notifications.classType,
+        where: Notifications.IS_READ.eq(false).and(Notifications.USER_ID.eq(parsedUserId)),
         limit: 100,
       );
       final res = await Amplify.API.query(request: req).response;
       final unread = res.data?.items.whereType<Notifications>() ?? [];
-      
       for (var notif in unread) {
         final updated = notif.copyWith(is_read: true);
         await BackupAwareApi().update(updated);
@@ -324,17 +369,29 @@ class NotificationService {
     dynamic taskId,
   }) async {
     try {
-      final req = ModelQueries.list(Users.classType, where: Users.ROLE.eq('admin'), limit: 10000);
+      final req = ModelQueries.list(
+        Users.classType,
+        limit: 1000,
+        authorizationMode: APIAuthorizationType.userPools,
+      );
       final response = await Amplify.API.query(request: req).response;
-      final items = (response.data?.items ?? []).whereType<Users>().toList();
+      final items = (response.data?.items ?? []).whereType<Users>().where((u) => AuthService.isAdminRole(u.role)).toList();
       final userMap = await SupabaseBackupService().getUsernameToIdMap();
 
+      final Set<int> sentAdminIds = {};
       for (var row in items) {
         final uname = (row.username ?? '').toLowerCase().trim();
         final email = (row.email ?? '').toLowerCase().trim();
-        final resolvedAdminId = int.tryParse(row.id.toString()) ?? userMap[uname] ?? userMap[email] ?? row.id;
+        final resolvedId = int.tryParse(row.id.toString()) ?? userMap[uname] ?? userMap[email];
+        if (resolvedId != null && resolvedId > 0) {
+          sentAdminIds.add(resolvedId);
+        }
+      }
+      if (sentAdminIds.isEmpty) sentAdminIds.add(1);
+
+      for (final adminId in sentAdminIds) {
         await sendNotification(
-          userId: resolvedAdminId,
+          userId: adminId,
           title: title,
           message: message,
           type: type,
